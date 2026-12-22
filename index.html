@@ -4,11 +4,33 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>LEMONCOORDS.</title>
-<!-- v15.26 fast-map mode: offline map/trip caching removed; exports remain the durable backup -->
+<!-- v15.27: new search, trips survive a refresh, notes are always plain text, app opens without signal -->
 <meta name="description" content="Drop a pin. Send it. Every way to find you, in one link.">
 <meta property="og:title" content="LEMONCOORDS.">
 <meta property="og:description" content="Someone sent you a pin. Open it.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LEMONCOORDS.">
+<meta property="og:url" content="https://lemoncoords.com/">
+<meta property="og:image" content="https://lemoncoords.com/icons/share-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A lemon-slice map pin. Someone sent you a pin.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#FFFDF4">
+<script>
+/* Pick the theme before anything paints, so dark never flashes white.
+   A saved choice wins; otherwise follow the device. */
+(function(){
+  var saved = null;
+  try{ saved = localStorage.getItem("lemoncoords.theme"); }catch(e){}
+  var dark = saved ? saved === "dark"
+    : !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+  if(dark){
+    document.documentElement.dataset.theme = "dark";
+    document.querySelector('meta[name="theme-color"]').content = "#15150F";
+  }
+})();
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Lemoncoords">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -20,9 +42,8 @@
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,560;9..144,640&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,560;9..144,640&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" crossorigin="anonymous">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" integrity="sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb" crossorigin="anonymous">
 <link rel="preconnect" href="https://tiles.openfreemap.org">
 <style>
 :root{
@@ -129,6 +150,12 @@ footer.site{border-top:1px solid var(--ink);padding:20px 0 44px;color:var(--mute
   box-shadow:0 12px 30px rgba(35,36,27,.16);
 }
 #toast.show{opacity:1;transform:translate(-50%,0)}
+#toast{display:flex;align-items:center;gap:4px;max-width:calc(100vw - 24px)}
+#toast.act{padding:4px 5px 4px 16px}
+#toast.act.show{pointer-events:auto}
+#toast button{min-height:38px;padding:0 14px;border-radius:999px;font-weight:700;font-size:.84rem;color:var(--zest)}
+:root[data-theme="dark"] #toast button{color:#7a5600}
+#toast button:hover{text-decoration:underline;text-underline-offset:3px}
 
 /* ---------- front / locscreen ---------- */
 .locscreen{padding:56px 0 60px;text-align:center}
@@ -136,49 +163,107 @@ footer.site{border-top:1px solid var(--ink);padding:20px 0 44px;color:var(--mute
 .locscreen .lede{color:var(--muted);max-width:42ch;margin:0 auto 28px}
 .quickrow{margin-top:14px}
 .locscreen.picking #quickBtn{display:none}
-.searchbox{position:relative;max-width:360px;margin:0 auto}
-.searchbox input{
-  width:100%;font-family:var(--body);font-size:1rem;color:var(--ink);
-  background:transparent;border:none;border-bottom:1px solid var(--ink);
-  padding:10px 2px;text-align:center;
+.searchbox{position:relative;max-width:440px;margin:0 auto;text-align:left}
+.searchline{display:flex;align-items:center;gap:4px}
+.searchfield{
+  position:relative;flex:1;min-width:0;display:flex;align-items:center;height:50px;
+  background:var(--pith);border:1px solid var(--ink);border-radius:15px;overflow:hidden;
+  transition:box-shadow .16s ease;
 }
-.searchbox input::placeholder{color:var(--muted)}
-.lochelp{max-width:48ch;margin:16px auto 0;color:var(--muted);font-size:.82rem;line-height:1.45}
+.searchfield:focus-within{box-shadow:0 0 0 3px var(--zest)}
+.searchglass{flex:none;margin:0 10px 0 15px;color:var(--muted);display:block}
+.searchfield input{
+  flex:1;min-width:0;height:100%;font-family:var(--body);font-size:1rem;color:var(--ink);
+  background:transparent;border:0;outline:0;padding:0;
+}
+.searchfield input:focus-visible{outline:none}
+.searchfield input::placeholder{color:var(--muted);opacity:1}
+.searchclear{flex:none;width:44px;height:48px;display:grid;place-items:center;color:var(--muted);transition:color .15s ease}
+.searchclear:hover{color:var(--ink)}
+.searchfield::after{
+  content:"";position:absolute;left:0;bottom:0;height:2px;width:38%;background:var(--zest);
+  opacity:0;transform:translateX(-110%);
+}
+.searchfield.busy::after{opacity:1;animation:scan 1.1s linear infinite}
+@keyframes scan{to{transform:translateX(280%)}}
+.searchcancel{display:none;flex:none;height:44px;padding:0 4px 0 10px;font-size:.9rem;font-weight:600;color:var(--ink)}
+.searchdrop{
+  position:absolute;left:0;right:0;top:calc(100% + 8px);z-index:30;overflow:hidden;
+  background:var(--pith);border:1px solid var(--ink);border-radius:15px;
+  box-shadow:0 20px 48px rgba(35,36,27,.2);
+}
+:root[data-theme="dark"] .searchdrop{box-shadow:0 22px 54px rgba(0,0,0,.62)}
+.searchdrop .hits{max-height:min(430px,56vh);overflow-y:auto;overscroll-behavior:contain}
+.searchdrop .hits:not(:empty) + .hitnote:not(:empty){border-top:1px solid var(--hairline)}
+.hitfoot{border-top:1px solid var(--hairline);text-align:center}
+.hitfoot button{width:100%;min-height:44px;font-size:.84rem;font-weight:600;color:var(--muted);transition:color .15s ease,background .15s ease}
+.hitfoot button:hover{color:var(--ink);background:var(--flesh)}
+.hitfoot button:disabled{opacity:.6;cursor:default}
+.lochelp{max-width:46ch;margin:14px auto 0;color:var(--muted);font-size:.82rem;line-height:1.45}
 .locerror{max-width:46ch;margin:14px auto 0;color:#8b3b22;font-weight:650;font-size:.88rem}
 :root[data-theme="dark"] .locerror{color:#E58A66}
-.results{list-style:none;text-align:left;margin:10px auto 0;border:1px solid var(--hairline);border-radius:10px;overflow:hidden;background:var(--pith);max-width:360px}
-.results:empty{border:none}
-.results button{
-  display:block;width:100%;text-align:left;padding:11px 14px;font-size:.95rem;
-  border-bottom:1px solid var(--hairline);transition:background .12s ease;
+
+/* one search row, used by the front page, the pin drawer and the stop editor */
+.hits{list-style:none;text-align:left}
+.hit{
+  display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:12px;align-items:center;
+  width:100%;min-height:58px;padding:9px 14px;text-align:left;color:var(--ink);
+  transition:background .12s ease;
 }
-.results li:last-child button{border-bottom:none}
-.results button:hover,.results button.on{background:var(--flesh)}
-.rname{font-weight:600}
-.rkind{
-  display:inline-block;margin-left:8px;font-size:.66rem;text-transform:uppercase;
-  letter-spacing:.1em;color:var(--rind-text);font-weight:700;vertical-align:1px;
+.hits li + li .hit{border-top:1px solid var(--hairline)}
+.hit:hover,.hit.on{background:var(--flesh)}
+.hiticon{
+  width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--ink);
+  background:color-mix(in srgb,var(--flesh) 78%,transparent);
 }
-.rkind.approx{color:var(--muted)}
-.results .cc{display:block;color:var(--muted);font-size:.82rem;margin-top:2px;line-height:1.35}
-.searchbox input.busy{
-  background-image:linear-gradient(90deg,transparent,var(--zest),transparent);
-  background-size:40% 2px;background-repeat:no-repeat;background-position:-40% 100%;
-  animation:scan 1.1s linear infinite;
+.hit:hover .hiticon,.hit.on .hiticon{background:var(--zest);color:#23241B}
+.hitname{display:block;font-size:.96rem;font-weight:500;line-height:1.3;overflow-wrap:anywhere}
+.hitname b{font-weight:600}
+.hitsub{
+  display:block;margin-top:1px;color:var(--muted);font-size:.8rem;line-height:1.35;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-@keyframes scan{to{background-position:140% 100%}}
+.hitfar{color:var(--muted);font-size:.78rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hits.settling .hit{opacity:.62}
+.hitnote{padding:13px 15px;color:var(--muted);font-size:.84rem;line-height:1.45}
+.hitnote:empty{display:none}
+.hitlabel{
+  display:flex;align-items:center;justify-content:space-between;padding:11px 14px 5px;
+  color:var(--muted);font-size:.68rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;
+}
+.hitlabel button{font-size:.76rem;font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);padding:6px 0 6px 12px}
+.hitlabel button:hover{color:var(--ink)}
+.tripeditcontent .hits{margin-top:10px;border:1px solid var(--hairline);border-radius:12px;overflow:hidden}
+.tripeditcontent .hits:empty{border:0;margin:0}
+.tripeditcontent .hitnote{padding:9px 2px 0}
+.picking .importtiny,.picking #resumeBtn{display:none}
+
+/* on a phone, search takes over the screen instead of hiding under the keyboard */
+@media(max-width:600px){
+  .locscreen.searching{padding:16px 0 40px}
+  .locscreen.searching > :not(.searchbox){display:none}
+  .locscreen.searching .searchbox{max-width:none}
+  .locscreen.searching .searchcancel{display:block}
+  .locscreen.searching .searchdrop{
+    position:static;margin-top:12px;border:0;border-radius:0;box-shadow:none;
+  }
+  .locscreen.searching .searchdrop .hits{max-height:none;overflow:visible}
+  .locscreen.searching .hit{padding-left:2px;padding-right:2px}
+  .locscreen.searching .hitlabel,.locscreen.searching .hitnote{padding-left:2px;padding-right:2px}
+  body.searching footer.site{display:none}
+}
 
 /* ---------- pin page ---------- */
-.pinscreen{padding:20px 0 0}
-.coordshero{padding:16px 0 22px;text-align:center}
+.pinscreen{padding:0}
+.coordshero{padding:0 0 22px;text-align:center}
 .coordswrap{position:relative}
-/* sits in the empty space above the coordinates — out of flow, so the numbers
-   land in exactly the same place whether there's a note or not */
+/* The space above the coordinates is always reserved for one line of note, so
+   the numbers sit in the same place either way. A longer note pushes them down
+   instead of climbing over the header. */
+.noteslot{min-height:42px;display:flex;align-items:flex-end;justify-content:center;padding:13px 0 8px}
 .pinnote{
-  position:absolute;bottom:100%;left:0;right:0;margin-bottom:8px;
   font-family:var(--display);font-weight:560;font-size:1.02rem;line-height:1.3;
-  color:var(--ink);text-wrap:balance;overflow-wrap:anywhere;
-  padding:0 8px;
+  color:var(--ink);text-wrap:balance;overflow-wrap:anywhere;padding:0 8px;
 }
 .bigcoords{
   font-family:var(--display);font-weight:560;font-optical-sizing:auto;
@@ -430,19 +515,30 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
   overflow:hidden;max-height:260px;overflow-y:auto;
 }
 .fsresults:empty{display:none}
-.fsresults button{display:block;width:100%;padding:10px 12px;text-align:left;color:var(--ink)}
-.fsresults li+li{border-top:1px solid var(--hairline)}
-.fssearchmore{display:block;margin:7px auto 0;color:var(--muted);font-size:.68rem;padding:4px 7px}
+.fsresults{position:static;margin-top:8px;box-shadow:none;border:1px solid var(--hairline)}
+.fssearch{align-items:start}
+.mapwrap.is-fullscreen .fsroutepanel{z-index:calc(var(--z-mapui) + 6)}
+.fsresults .hit{grid-template-columns:30px minmax(0,1fr) auto;gap:10px;min-height:52px;padding:8px 12px}
+.fsresults .hiticon{width:30px;height:30px}
+.fsresults .hitname{font-size:.88rem}
+.fsresults .hitsub{font-size:.74rem}
+.fssearchmore{display:block;margin:7px auto 0;color:var(--muted);font-size:.74rem;font-weight:600;padding:8px 10px}
 .fssearchmore:hover{color:var(--ink)}
-.fsresults button:hover,.fsresults button.on{background:var(--flesh)}
-.fsresultname{display:block;font-weight:650;font-size:.86rem}
-.fsresultctx{display:block;margin-top:2px;color:var(--muted);font-size:.72rem;line-height:1.3}
 .fsroutehint{padding:8px 14px 0;color:var(--muted);font-size:.7rem;min-height:1.1em}
 .fsroutehint.bad{color:#a8482a}
 .fsroutehead{
   display:flex;align-items:center;justify-content:space-between;padding:11px 14px 8px;
   color:var(--muted);font-size:.66rem;text-transform:uppercase;letter-spacing:.13em;font-weight:650;
 }
+.qrtoolong{padding:26px 14px;color:var(--muted);font-size:.9rem;line-height:1.5}
+.cardpeek{margin:18px 0 0;animation:popin .28s cubic-bezier(.16,1,.3,1) both}
+.cardpeek img{display:block;width:100%;height:auto;border-radius:16px;border:1px solid var(--hairline);box-shadow:0 14px 34px rgba(35,36,27,.14)}
+:root[data-theme="dark"] .cardpeek img{box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.cardpeek figcaption{margin-top:9px;text-align:center;color:var(--muted);font-size:.75rem}
+.originalmeta{margin-top:12px;color:var(--muted);font-size:.75rem;line-height:1.5}
+.originalmeta:empty{display:none}
+/* the × in the corner already closes fullscreen; no need for a second exit */
+.mapwrap.is-fullscreen .fullscreenbtn{display:none}
 .fsroutelist{list-style:none;overflow-y:auto;padding:0 8px 10px;overscroll-behavior:contain}
 .fsroutelist{display:grid;gap:4px}
 .fsrouteitem{
@@ -490,7 +586,7 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
   margin-top:-4px;padding:8px 12px;border:0;border-radius:999px;
   color:var(--ink);background:color-mix(in srgb,var(--pith) 94%,transparent);
   box-shadow:0 10px 28px rgba(35,36,27,.2);font-family:var(--display);font-weight:650;
-  font-size:.86rem;line-height:1.2;white-space:nowrap;max-width:min(70vw,420px);overflow:hidden;text-overflow:ellipsis;
+  font-size:.86rem;line-height:1.2;white-space:nowrap;max-width:min(46vw,420px);overflow:hidden;text-overflow:ellipsis;
 }
 .map-note-tooltip.leaflet-tooltip::before{display:none}
 .fscandidate{filter:drop-shadow(0 7px 12px rgba(35,36,27,.24));opacity:.82}
@@ -658,6 +754,7 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
   color:var(--muted);font-size:.69rem;font-weight:600;letter-spacing:.04em;
   transition:color .15s ease,transform .16s cubic-bezier(.16,1,.3,1);
 }
+#resumeBtn{display:flex;margin:16px auto 0;color:var(--ink);font-size:.8rem;min-height:36px}
 .importtiny:hover{color:var(--ink)}
 .importtiny:active{transform:scale(.97)}
 .importtiny svg{width:13px;height:13px;display:block}
@@ -701,6 +798,7 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
 .exportstatus{min-height:18px;margin:9px 0 0;color:var(--muted);font-size:.72rem;text-align:center}
 .exportstatus.good{color:var(--rind-text)}
 .exportstatus.bad{color:#A74A38}
+:root[data-theme="dark"] .exportstatus.bad,:root[data-theme="dark"] .fsroutehint.bad{color:#E58A66}
 @media(max-width:410px){
   .exportactions{grid-template-columns:1fr 1fr}
   .exportsheet .sheetcontent{max-width:100%}
@@ -709,7 +807,7 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
 /* ---------- quick share modal ---------- */
 .sheet{
   position:fixed;inset:0;z-index:var(--z-modal);background:var(--pith);
-  display:grid;place-items:center;overflow-y:auto;padding:32px 20px;
+  display:grid;grid-template-columns:minmax(0,1fr);place-items:center;overflow-y:auto;padding:32px 20px;
   animation:sheetin .22s cubic-bezier(.16,1,.3,1);
 }
 @keyframes sheetin{from{opacity:0}to{opacity:1}}
@@ -718,7 +816,7 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
   padding:6px 10px;z-index:1;transition:color .15s ease;
 }
 .modalclose:hover{color:var(--ink)}
-.sheetcontent{max-width:420px;width:100%;text-align:center}
+.sheetcontent{max-width:420px;width:100%;min-width:0;text-align:center}
 .bigmoon{display:block;margin:0 auto 8px;filter:drop-shadow(0 16px 34px rgba(35,36,27,.14))}
 :root[data-theme="dark"] .bigmoon{filter:drop-shadow(0 16px 34px rgba(0,0,0,.5))}
 .sheetcontent h2{font-family:var(--display);font-weight:640;font-size:clamp(1.5rem,5vw,1.9rem);margin:12px 0 4px}
@@ -783,20 +881,15 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
 .tripitem.offroute{border-style:dashed}
 .tripitem.offroute .tripwhere{color:var(--muted)}
 .tripitem.offroute .tripnum{background:transparent;border:2px dashed var(--rind);color:var(--muted)}
-.tripskip{
-  flex:none;color:var(--muted);padding:5px 3px;align-self:center;
-  transition:color .15s ease;
+.tripacts{flex:none;display:flex;align-self:center;margin:-6px -8px -6px -2px}
+.tripedit,.tripskip,.tripdel,.triphandle{
+  flex:none;width:36px;height:44px;display:grid;place-items:center;padding:0;
+  color:var(--muted);transition:color .15s ease,transform .15s cubic-bezier(.16,1,.3,1);
 }
-.tripskip:hover{color:var(--ink)}
+.tripedit:hover,.tripskip:hover{color:var(--ink)}
+.tripedit:active,.tripskip:active,.tripdel:active{transform:scale(.9)}
 .tripskip.isoff{color:var(--rind-text)}
-.tripskip svg{display:block}
-.tripedit{
-  flex:none;color:var(--muted);padding:5px 3px;align-self:center;
-  transition:color .15s ease,transform .15s cubic-bezier(.16,1,.3,1);
-}
-.tripedit:hover{color:var(--ink)}
-.tripedit:active{transform:scale(.9)}
-.tripedit svg{display:block}
+.tripacts svg{display:block}
 .tripnum svg{display:block}
 .tripnum{cursor:pointer;border:none;padding:0}
 
@@ -881,7 +974,7 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
 .editcheck b{display:block;font-size:.9rem;margin-bottom:2px}
 .editcheck small{display:block;color:var(--muted);font-size:.75rem;line-height:1.45}
 /* expanding fields hang off the same left rule, indented to match */
-.editfields{margin:10px 0 4px 17px;padding-left:14px;border-left:1px dashed var(--hairline)}
+.editfields{margin:10px 0 4px 17px;padding-left:14px;border-left:1px dashed var(--hairline);min-width:0}
 .passinput{
   width:100%;background:var(--pith);border:1px solid var(--ink);border-radius:11px;
   color:var(--ink);font:600 .92rem var(--body);padding:11px 12px;margin-top:6px;
@@ -937,7 +1030,11 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
 .lockmsg{min-height:1.1em;margin-top:12px;font-size:.84rem;color:var(--muted)}
 .lockmsg.bad{color:#c0522d;font-weight:600}
 :root[data-theme="dark"] .lockmsg.bad{color:#E58A66}
-.lockremember{margin:10px auto 0;max-width:330px;color:var(--muted);font-size:.68rem;line-height:1.45}
+.lockremember{
+  display:inline-flex;align-items:center;gap:9px;min-height:40px;margin-top:4px;
+  color:var(--muted);font-size:.8rem;line-height:1.35;cursor:pointer;text-align:left;
+}
+.lockremember input{width:18px;height:18px;margin:0;flex:none;accent-color:var(--ink)}
 .lockshake{animation:lockshake .4s ease}
 @keyframes lockshake{
   0%,100%{transform:translateX(0)} 20%{transform:translateX(-8px)}
@@ -972,7 +1069,7 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
 .sharedbasemap{margin-top:14px;padding-top:13px;border-top:1px solid var(--hairline)}
 .sharedbasemaplabel{font-size:.68rem;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
 .sharedbasemapchoices{display:flex;gap:8px;align-items:center}
-.sharedbasechoice{appearance:none;border:1px solid var(--hairline);background:transparent;color:var(--ink);border-radius:999px;min-height:38px;padding:7px 13px 7px 10px;display:inline-flex;align-items:center;gap:8px;font:700 .78rem/1 var(--sans);cursor:pointer;transition:background .18s ease,color .18s ease,border-color .18s ease,transform .18s ease}
+.sharedbasechoice{appearance:none;border:1px solid var(--hairline);background:transparent;color:var(--ink);border-radius:999px;min-height:38px;padding:7px 13px 7px 10px;display:inline-flex;align-items:center;gap:8px;font:700 .78rem/1 var(--body);cursor:pointer;transition:background .18s ease,color .18s ease,border-color .18s ease,transform .18s ease}
 .sharedbasechoice:active{transform:scale(.97)}
 .sharedbasechoice.on{background:var(--ink);color:var(--pith);border-color:var(--ink)}
 .sharedbaseicon{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:color-mix(in srgb,currentColor 9%,transparent)}
@@ -1046,16 +1143,10 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
   font-family:var(--display);font-weight:560;font-size:.86rem;margin-top:4px;
   color:var(--ink);overflow-wrap:anywhere;
 }
-.tripdel{
-  flex:none;color:var(--muted);font-size:1.15rem;line-height:1;padding:2px 4px;
-  transition:color .15s ease;
-}
+.tripdel{font-size:1.3rem;line-height:1}
 .tripdel:hover{color:var(--danger,#c0522d)}
-.triphandle{
-  flex:none;color:var(--muted);padding:8px 5px;cursor:grab;align-self:center;
-  touch-action:none;
-}
-.triphandle svg{display:block}
+:root[data-theme="dark"] .tripdel:hover{color:#E58A66}
+.triphandle{cursor:grab;touch-action:none}
 .addstop{margin-top:6px;width:100%;justify-content:center}
 .tripfoot{
   margin-top:16px;color:var(--muted);font-size:.72rem;letter-spacing:.06em;
@@ -1088,9 +1179,7 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
 .tripeditadjust:hover{background:var(--flesh)}
 .searchdeep{display:block;margin:9px auto 0;font-size:.76rem}
 @media(max-width:430px){
-  .tripitem{gap:8px;padding-right:9px}
-  .tripedit,.tripskip{padding-left:2px;padding-right:2px}
-  .triphandle{padding-left:2px;padding-right:2px}
+  .tripitem{gap:9px}
 }
 
 /* ---------- mobile hold-to-drag lemon ---------- */
@@ -1212,6 +1301,12 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
 @media (max-width:380px){
   .installtext span{display:none}
 }
+.stalebar{border-left:7px solid var(--zest)}
+.stalebar .installtext span{display:block}
+.stalebar .installgo{white-space:nowrap;padding:10px 16px}
+body.hasstale{padding-bottom:88px}
+body.hasstale .tripcontent{padding-bottom:88px}
+body.hasstale #toast{bottom:calc(100px + env(safe-area-inset-bottom))}
 .iosicon{display:block;margin:0 auto 6px;border-radius:14px}
 .iossteps{
   list-style:none;counter-reset:s;text-align:left;margin:20px auto 0;max-width:320px;
@@ -1425,14 +1520,38 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
 
       <span class="or">or</span>
 
-      <div class="searchbox">
-        <input id="searchBox" type="text" autocomplete="off" autocapitalize="off"
-          autocorrect="off" spellcheck="false" enterkeyhint="search"
-          placeholder="Search a place, address, or coordinates" aria-label="Search a place">
-        <ul class="results" id="results"></ul>
-        <button class="linkish searchdeep hidden" id="searchDeepBtn" type="button">search more places</button>
+      <div class="searchbox" id="searchWrap" role="search">
+        <div class="searchline">
+          <div class="searchfield" id="searchField">
+            <svg class="searchglass" viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.2" stroke="currentColor" stroke-width="1.9"/>
+              <path d="m15.2 15.2 5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+            </svg>
+            <input id="searchBox" type="text" autocomplete="off" autocapitalize="off"
+              autocorrect="off" spellcheck="false" enterkeyhint="search"
+              placeholder="Search a place or address" aria-label="Search a place, address or coordinates"
+              role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="results">
+            <button class="searchclear hidden" id="searchClear" type="button" aria-label="Clear search">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <button class="searchcancel" id="searchCancel" type="button">cancel</button>
+        </div>
+        <div class="searchdrop hidden" id="searchDrop">
+          <div class="hitlabel hidden" id="searchLabel"><span>recent</span><button id="searchForget" type="button">clear</button></div>
+          <ul class="hits" id="results" role="listbox" aria-label="Search results"></ul>
+          <p class="hitnote" id="searchNote" aria-live="polite"></p>
+          <div class="hitfoot hidden" id="searchFoot"><button id="searchDeepBtn" type="button">search more places</button></div>
+        </div>
       </div>
-      <p class="lochelp">Type a name, exact address, restaurant, park, trailhead, hotel, town, Plus Code, or coordinates. Results lead with what's near you.</p>
+      <p class="lochelp">Coordinates, Plus Codes and pasted map links work too.</p>
+      <p class="locerror hidden" id="frontError" role="alert"></p>
+      <button class="importtiny hidden" id="resumeBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4.5v4h4M12 8v4.4l2.8 1.7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span id="resumeText"></span>
+      </button>
       <button class="importtiny" id="importLemonBtn" type="button" aria-label="Import a LemonCoords trip file">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M12 3v11m0 0-4-4m4 4 4-4M5 16.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -1440,14 +1559,13 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
         import .lemon
       </button>
       <input id="importLemonFile" type="file" accept=".lemon,application/json,application/vnd.lemoncoords.trip+json" hidden>
-      <p class="locerror hidden" id="frontError"></p>
     </section>
 
     <!-- ---------- PIN ---------- -->
     <section class="pinscreen hidden" id="pinPage">
       <div class="coordshero">
         <div class="coordswrap">
-          <p class="pinnote hidden" id="pinNote"></p>
+          <div class="noteslot"><p class="pinnote hidden" id="pinNote"></p></div>
           <div class="coordsrow">
             <button class="steparrow hidden" id="stepPrev" aria-label="Previous stop">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
@@ -1501,8 +1619,9 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
               <div class="fssearchfield">
                 <input id="fsSearchBox" type="text" autocomplete="off" autocapitalize="off"
                   autocorrect="off" spellcheck="false" enterkeyhint="search"
-                  placeholder="Search to add a point" aria-label="Search for a point to add">
-                <ul class="fsresults" id="fsResults"></ul>
+                  placeholder="Search to add a point" aria-label="Search for a point to add"
+                  role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fsResults">
+                <ul class="fsresults hits" id="fsResults" role="listbox" aria-label="Search results"></ul>
                 <button class="fssearchmore hidden" id="fsSearchMore" type="button">search more places</button>
               </div>
               <button class="fseditlock hidden" id="fsEditLock" type="button" aria-label="Shared trip editing" title="Shared trip editing"></button>
@@ -1641,8 +1760,8 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
   </main>
 
   <footer class="site">
-    <b>How it works:</b> full links keep the trip inside the URL. Optional short links store only the trip payload and lock settings in Cloudflare D1.
-    Live search by Photon / OpenStreetMap, exact U.S. addresses by the Census Geocoder, with an optional user-triggered wider OpenStreetMap / raw-POI search · vector basemap by OpenFreeMap / OpenMapTiles.
+    <b>How it works:</b> your trip lives inside the link itself. We only store it if you make a short link.<br>
+    Maps by OpenFreeMap and OpenMapTiles. Search by Photon and OpenStreetMap. U.S. addresses by the Census Bureau.<br>
     Made with 🍋 for people who are lost.
   </footer>
 </div>
@@ -1660,7 +1779,7 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
     </div>
     <ul class="triplist" id="tripList"></ul>
     <div class="iconpop hidden" id="iconPop" role="dialog" aria-label="Pick an icon">
-      <div class="iconhead">what's here? <span aria-hidden="true">· 42 marks</span></div>
+      <div class="iconhead">what's here?</div>
       <div class="icongrid" id="iconGrid"></div>
     </div>
     <button class="btn btn-ghost addstop" id="addStopBtn">Add a stop</button>
@@ -1685,9 +1804,11 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
 
     <div class="tripeditgroup">
       <label class="tripeditlabel" for="tripEditSearch">Location</label>
-      <input class="tripeditinput" id="tripEditSearch" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Search a place or exact address">
+      <input class="tripeditinput" id="tripEditSearch" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Search a place or address"
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="tripEditResults">
       <div class="tripeditcurrent" id="tripEditCurrent"></div>
-      <ul class="results tripeditresults" id="tripEditResults"></ul>
+      <ul class="hits" id="tripEditResults" role="listbox" aria-label="Search results"></ul>
+      <p class="hitnote" id="tripEditHint" aria-live="polite"></p>
       <button class="linkish tripeditdeep hidden" id="tripEditDeep" type="button">search more places</button>
     </div>
 
@@ -1733,6 +1854,16 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
   <div class="sqhint" id="sqHint"></div>
 </div>
 
+<!-- ============ SHORT LINK IS BEHIND ============ -->
+<div class="installbar stalebar hidden" id="staleBar" role="status">
+  <div class="installtext">
+    <b id="staleTitle"></b>
+    <span id="staleText"></span>
+  </div>
+  <button class="btn installgo" id="staleGo" type="button"></button>
+  <button class="installx" id="staleNo" type="button" aria-label="Hide this">&times;</button>
+</div>
+
 <!-- ============ KEEP IT ON YOUR PHONE ============ -->
 <div class="installbar hidden" id="installBar">
   <img class="installicon" src="icons/icon-192.png" alt="" width="38" height="38">
@@ -1749,14 +1880,14 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
   <div class="sheetcontent">
     <img src="icons/icon-192.png" alt="" width="96" height="96" class="iosicon">
     <h2>Add to your home screen</h2>
-    <p class="lede">Two taps in Safari and it lives on your phone like any other app.</p>
+    <p class="lede">A few taps in Safari and it lives on your phone like any other app.</p>
     <ol class="iossteps">
-      <li>Tap <b>Share</b> at the bottom of Safari <span class="iosglyph" aria-hidden="true">
+      <li>Tap <b>Share</b> in Safari. On newer iPhones it's tucked inside the <b>•••</b> button <span class="iosglyph" aria-hidden="true">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
           <path d="M12 15V3m0 0L8 7m4-4 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
           <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
         </svg></span></li>
-      <li>Scroll down and pick <b>Add to Home Screen</b></li>
+      <li>Scroll to <b>Add to Home Screen</b></li>
       <li>Tap <b>Add</b>. That's it.</li>
     </ol>
   </div>
@@ -1771,12 +1902,14 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
     <p class="lede">This link is the exact spot — map, address, coordinates, routes. Send it however you like.</p>
 
     <div class="originalshare hidden" id="originalShare">
-      <div class="sharelabel">Original custom link</div>
+      <div class="sharelabel" id="originalLabel">Original custom link</div>
       <div class="urlbox originalurl" id="originalShortUrl"></div>
       <div class="sheetbtnrow compact">
         <button class="btn" id="originalShortShare">Send custom</button>
         <button class="btn btn-ghost" id="originalShortCopy">Copy custom</button>
       </div>
+      <figure class="cardpeek hidden" id="originalCard"><img alt="" width="800" height="420"><figcaption>how it looks in a text</figcaption></figure>
+      <p class="originalmeta" id="originalMeta"></p>
       <div class="shortrule fullrule"><span>full link</span></div>
     </div>
 
@@ -1857,6 +1990,7 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
       </div>
       <div class="shortdone hidden" id="shortDone">
         <div class="shorturl" id="shortUrl"></div>
+        <figure class="cardpeek hidden" id="shortCard"><img alt="" width="800" height="420"><figcaption>how it looks in a text</figcaption></figure>
         <div class="shortbtns">
           <button class="btn" id="shortShare">Send it</button>
           <button class="btn btn-ghost" id="shortCopy">Copy</button>
@@ -1939,7 +2073,7 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
       aria-label="Lemon password" maxlength="512">
     <button class="btn locksubmit" id="lockGo">Open it</button>
     <div class="lockmsg" id="lockMsg"></div>
-    <p class="lockremember">A correct lemon password stays remembered on this browser for two weeks.</p>
+    <label class="lockremember" for="lockRemember"><input type="checkbox" id="lockRemember"> Remember it on this browser for two weeks</label>
   </div>
 </div>
 
@@ -2012,12 +2146,11 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
-<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
-<script src="https://unpkg.com/leaflet.vectorgrid@1.3.0/dist/Leaflet.VectorGrid.bundled.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- Only what the first screen needs loads here. The drawn map, trails and PDF
+     tools load the moment they are used. Every file is pinned to an exact version
+     and fingerprint, so a changed or tampered copy is refused. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" integrity="sha384-NElt3Op+9NBMCYaef5HxeJmU4Xeard/Lku8ek6hoPTvYkQPh3zLIrJP7KiRocsxO" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" integrity="sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU" crossorigin="anonymous"></script>
 <script>
 "use strict";
 /* =====================================================================
@@ -2029,6 +2162,33 @@ body.sharedlocked .tripitem.triplocked .tripnum{cursor:default;pointer-events:no
    ===================================================================== */
 
 const $ = s => document.querySelector(s);
+
+/* ---------- things that load only when needed ---------- */
+const LIBS = {
+  maplibreCss:{ css:true, src:"https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css", sri:"sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" },
+  maplibre:{ src:"https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js", sri:"sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" },
+  maplibreLeaflet:{ src:"https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js", sri:"sha384-LIxE/QjpJKC2A91yD40ZisdYtFbgAjl58jqpo9/MUZNgwhqsTfzwrTlqv6nDdzzB" },
+  vectorgrid:{ src:"https://unpkg.com/leaflet.vectorgrid@1.3.0/dist/Leaflet.VectorGrid.bundled.min.js", sri:"sha384-QDTA8MXPewzk8Ryt7UyfUmk+WcHcVYLcxAydowJk1WPgwjdXOIlJIDz25ITLVwTl" },
+  jspdf:{ src:"https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js", sri:"sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" }
+};
+const libJobs = new Map();
+function loadLib(name){
+  if(libJobs.has(name)) return libJobs.get(name);
+  const lib = LIBS[name];
+  const job = new Promise((res, rej)=>{
+    const el = document.createElement(lib.css ? "link" : "script");
+    el.crossOrigin = "anonymous"; el.integrity = lib.sri;
+    el.onload = ()=> res();
+    el.onerror = ()=>{ libJobs.delete(name); el.remove(); rej(new Error(`${name} didn't load`)); };
+    if(lib.css){ el.rel = "stylesheet"; el.href = lib.src; } else el.src = lib.src;
+    document.head.appendChild(el);
+  });
+  libJobs.set(name, job);
+  return job;
+}
+function loadMaplibre(){
+  return Promise.all([loadLib("maplibre"), loadLib("maplibreCss").catch(()=>{})]).then(()=> loadLib("maplibreLeaflet"));
+}
 
 /* LemonCoords owns pinch gestures inside its maps. Prevent the browser itself
    from scaling the entire page on multi-touch; the embedded-map handler below
@@ -2046,6 +2206,9 @@ const EPOCH_2026 = Date.UTC(2026, 0, 1);
 /* ---------- packing ---------- */
 function b62encode(n){ if(n === 0n) return "0"; let s = ""; while(n > 0n){ s = B62[Number(n % 62n)] + s; n /= 62n; } return s; }
 function b62decode(s){ let n = 0n; for(const c of s){ const i = B62.indexOf(c); if(i < 0) return null; n = n * 62n + BigInt(i); } return n; }
+
+/* a map dragged past the dateline hands back longitudes like -220 */
+function wrapLon(lon){ return lon >= -180 && lon <= 180 ? lon : ((lon + 180) % 360 + 360) % 360 - 180; }
 
 function packPin(p){
   const latE5 = BigInt(Math.min(18000000, Math.max(0, Math.round((p.lat + 90) * 1e5))));
@@ -2197,7 +2360,7 @@ function encodeTrip(list, ts, ordered, defaultBaseMap = null){
   let pLat = 0, pLon = 0;
   for(let i = 0; i < n; i++){
     const latE5 = Math.round((list[i].lat + 90) * 1e5);
-    const lonE5 = Math.round((list[i].lon + 180) * 1e5);
+    const lonE5 = Math.round((wrapLon(list[i].lon) + 180) * 1e5);
     if(i === 0){ putVarint(bytes, latE5); putVarint(bytes, lonE5); }
     else { putVarint(bytes, zig(latE5 - pLat)); putVarint(bytes, zig(lonE5 - pLon)); }
     pLat = latE5; pLon = lonE5;
@@ -2286,7 +2449,8 @@ function fmtDec(p){ return p.lat.toFixed(5) + ", " + p.lon.toFixed(5); }
 function fmtDMS(p){
   const one = (v, pos, neg) => {
     const h = v < 0 ? neg : pos; v = Math.abs(v);
-    const d = Math.floor(v), mF = (v - d) * 60, m = Math.floor(mF), s = (mF - m) * 60;
+    /* count in tenths of a second first, or 59.96" prints as 60.0" */
+    const t = Math.round(v * 36000), d = Math.floor(t / 36000), m = Math.floor(t % 36000 / 600), s = t % 600 / 10;
     return `${d}°${String(m).padStart(2,"0")}'${s.toFixed(1).padStart(4,"0")}"${h}`;
   };
   return one(p.lat, "N", "S") + " " + one(p.lon, "E", "W");
@@ -2325,15 +2489,20 @@ function fmtWhen(ts){
   const d = new Date(ts), now = new Date();
   const t = d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}).toLowerCase().replace(" ","");
   const sameDay = d.toDateString() === now.toDateString();
-  const day = sameDay ? "" : " · " + d.toLocaleDateString([], {month:"short", day:"numeric"});
+  const day = sameDay ? "" : " · " + d.toLocaleDateString([], {month:"short", day:"numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric"});
   return `Dropped ${t}${day}`;
 }
 function fmtAgo(ts){
   const s = Math.max(0, (Date.now() - ts) / 1000);
   if(s < 90) return "just now";
   if(s < 3600) return `${Math.round(s/60)} min ago`;
-  if(s < 86400) return `${Math.round(s/3600)} hr ago`;
-  return `${Math.round(s/86400)} days ago`;
+  if(s < 84600) return `${Math.round(s/3600)} hr ago`;
+  const d = Math.round(s/86400);
+  return d === 1 ? "1 day ago" : `${d} days ago`;
+}
+/* links can only carry accuracy up to 1023 m, so past that say "or worse" */
+function fmtAcc(m){
+  return m >= 1023 ? "\u00b1 1 km or worse" : `\u00b1 ${Math.round(m)} m`;
 }
 
 /* ---------- the lemon moon (same moon as the weather) ---------- */
@@ -2470,19 +2639,32 @@ function pickQuip(p){
   return QUIPS[h % QUIPS.length];
 }
 
-function flash(msg){
+function flash(msg, { action = "", onAction = null, ms = 1800 } = {}){
   let t = $("#toast");
-  if(!t){ t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
-  t.textContent = msg; t.classList.add("show");
+  if(!t){ t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); }
+  /* native fullscreen only shows what's inside it */
+  const host = document.fullscreenElement || document.body;
+  if(t.parentNode !== host) host.appendChild(t);
+  t.textContent = msg;
+  t.classList.toggle("act", !!action);
+  if(action){
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = action;
+    b.addEventListener("click", ()=>{ t.classList.remove("show"); onAction?.(); });
+    t.append(b);
+  }
+  void t.offsetWidth;
+  t.classList.add("show");
   clearTimeout(window.__lcToast);
-  window.__lcToast = setTimeout(()=> t.classList.remove("show"), 1800);
+  window.__lcToast = setTimeout(()=> t.classList.remove("show"), ms);
 }
 function copyText(t, msg){
   if(navigator.clipboard && window.isSecureContext){
-    navigator.clipboard.writeText(t).then(()=>flash(msg || "copied, smooth")).catch(()=>window.prompt("Copy this", t));
-  }else{
-    window.prompt("Copy this", t);
+    return navigator.clipboard.writeText(t).then(()=>{ flash(msg || "copied, smooth"); return true; })
+      .catch(()=>{ window.prompt("Copy this", t); return false; });
   }
+  window.prompt("Copy this", t);
+  return Promise.resolve(false);
 }
 
 /* ---------- what the search box understands ----------
@@ -2494,10 +2676,14 @@ function parseDecimal(text){
   const pair = "(-?\\d{1,3}(?:\\.\\d+)?)[,\\s/]+\\s*(-?\\d{1,3}(?:\\.\\d+)?)";
   const tries = [
     /!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/,
-    new RegExp("[?&](?:q|ll|query|destination|daddr|center|sll|saddr)=" + pair),
+    new RegExp("[?&](?:q|ll|query|destination|daddr|center|coordinate|sll|saddr)=" + pair),
+    new RegExp("^geo:" + pair, "i"),
     new RegExp("@" + pair),
     new RegExp("^" + pair + "$"),
   ];
+  if(/%2c|%20/i.test(text)){ try{ text = decodeURIComponent(text); }catch{} }
+  /* two bare whole numbers are a store or a street, not a spot: "7 11" */
+  if(/^\d{1,3}[\s/]+\d{1,3}$/.test(text)) return null;
   for(const re of tries){
     const m = text.match(re);
     if(m){
@@ -2525,16 +2711,39 @@ function parseDMS(text){
   return { lat, lon };
 }
 
+/* everything a compass app, handheld GPS or Wikipedia prints:
+   42.5013° N, 82.9066° W  ·  N42 30.078 W82 54.396  ·  42°30'5" N 82°54'23" W */
+function parseHemi(text){
+  const t = text.toUpperCase().replace(/[\u00ba\u02da]/g, "\u00b0").replace(/[\u2019\u2032]/g, "'")
+    .replace(/[\u201d\u2033]|''/g, '"').replace(/\b(LATITUDE|LONGITUDE|LAT|LONG|LON|LNG)\b[:=]?/g, " ").trim();
+  if(!/^[\d\s.,\u00b0'":NSEW]+$/.test(t)) return null;
+  const letters = t.match(/[NSEW]/g);
+  if(!letters || letters.length !== 2) return null;
+  const parts = /^[NSEW]/.test(t) ? [...t.matchAll(/([NSEW])([^NSEW]*)/g)].map(m => [m[1], m[2]])
+    : [...t.matchAll(/([^NSEW]*)([NSEW])/g)].map(m => [m[2], m[1]]);
+  let lat = null, lon = null, precise = /\u00b0/.test(t);
+  for(const [h, body] of parts){
+    const n = (body.match(/\d+(?:\.\d+)?/g) || []);
+    if(!n.length || n.length > 3 || +n[1] >= 60 || +n[2] >= 60) return null;
+    if(n.length > 1 || n[0].includes(".")) precise = true;
+    const v = (+n[0] + (+n[1] || 0) / 60 + (+n[2] || 0) / 3600) * (h === "S" || h === "W" ? -1 : 1);
+    if(h === "N" || h === "S") lat = v; else lon = v;
+  }
+  /* "50 N 100 W" is a street address in Utah */
+  if(!precise || lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat, lon };
+}
+
 /* Plus Codes — full (86JVG32V+G9) and short (G32V+G9) against a nearby anchor */
-function parsePlusCode(text){
+function parsePlusCode(text, anchor = null){
   const code = text.trim().toUpperCase();
   if(!/^[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}$/.test(code)) return null;
   const plus = code.indexOf("+");
   let full = code;
   if(plus < 8){
     /* short code — rebuild the missing prefix from wherever we last were */
-    const near = biasPoint();
-    if(!near) return null;
+    const near = anchor || biasPoint();
+    if(!near || near.rough) return null;    /* guessing from a time zone lands in the wrong state */
     const missing = 8 - plus;
     const res = Math.pow(20, 2 - missing / 2);
     const ref = fmtPlus({ lat: near.lat, lon: near.lon }).replace("+", "");
@@ -2571,14 +2780,13 @@ function parsePasted(text){
   text = text.trim();
   const lm = text.match(/#(L[0-9A-Za-z]+(?:\.[^\s]*)?)/);
   if(lm){ const p = unpackPin(lm[1]); if(p) return p; }
-  const hit = parseDecimal(text) || parseDMS(text) || parsePlusCode(text);
-  return hit ? { lat: hit.lat, lon: hit.lon, ts: Date.now(), acc: 0, note: "" } : null;
+  const hit = parseDecimal(text) || parseHemi(text) || parseDMS(text) || parsePlusCode(text);
+  return hit ? { lat: hit.lat, lon: hit.lon, ts: Date.now(), acc: 0, note: "", exact: true } : null;
 }
 
-/* ---------- geocoding ----------
-   Photon (komoot) answers fast and forgives half-typed words. Nominatim is
-   slower but far better at an exact house number. We fire both, show Photon
-   the moment it lands, then re-rank when Nominatim catches up. */
+/* ---------- geocoding services ----------
+   Photon answers fast and forgives half-typed words. Nominatim and Overpass are
+   slower and only run when asked. The search engine itself lives further down. */
 const NOM = "https://nominatim.openstreetmap.org";
 const PHOTON = "https://photon.komoot.io/api";
 const PHOTON_REVERSE = "https://photon.komoot.io/reverse";
@@ -2629,11 +2837,14 @@ function tzAnchor(){
   return null;
 }
 
-/* Where to lean when nothing else is known. Nothing is stored — this is just
-   the current pin if there is one, otherwise the timezone's rough centre. */
+/* Where search leans. A pin being worked on wins, then the best guess at where
+   they are. The time zone is last, and marked rough so nothing trusts it. */
 function biasPoint(){
-  if(pin) return { lat: pin.lat, lon: pin.lon, cc: biasCC };
-  return tzAnchor();
+  const working = pickMode || !$("#pinPage").classList.contains("hidden");
+  if(working && pin) return { lat: pin.lat, lon: pin.lon, cc: biasCC, src: "pin" };
+  if(nearMe) return nearMe;
+  const tz = tzAnchor();
+  return tz ? { ...tz, src: "tz", rough: true } : null;
 }
 let biasCC = (tzAnchor() || {}).cc || "";
 
@@ -2660,205 +2871,14 @@ const KINDS = {
 };
 function prettyKind(pr){
   const v = (pr.osm_value || "").replace(/_/g, " ");
-  if(v && !["yes","residential","house","detached","apartments"].includes(v)) return v;
+  if(v && !["yes","residential","house","detached","apartments","administrative"].includes(v)) return v;
   if(pr.housenumber) return "address";
   return KINDS[pr.type] || "place";
 }
 
-/* build the grey line under the name, the way a local would write it */
-function contextLine(o, name){
-  const state = ABBR[o.state] || o.state || "";
-  const bits = [];
-  if(o.street && o.street !== name && !name.includes(o.street)) bits.push(o.street);
-  if(o.city) bits.push(o.city);
-  const tail = [state, o.postcode].filter(Boolean).join(" ");
-  if(tail) bits.push(tail);
-  if(o.country && (!biasCC || o.cc !== biasCC))
-    bits.push(SHORT_COUNTRY[o.country] || o.country);
-  return bits.filter(Boolean).join(", ");
-}
-
-async function fromPhoton(q, near, signal, local){
-  let extra = "";
-  if(near){
-    extra = `&lat=${near.lat.toFixed(4)}&lon=${near.lon.toFixed(4)}`;
-    if(local){
-      /* a hard box around home — a soft bias alone loses to big far-away cities */
-      const d = 0.9;
-      extra += `&bbox=${(near.lon-d).toFixed(3)},${(near.lat-d).toFixed(3)},` +
-               `${(near.lon+d).toFixed(3)},${(near.lat+d).toFixed(3)}`;
-    }
-  }
-  const r = await fetch(`${PHOTON}/?q=${encodeURIComponent(q)}&limit=12${extra}`, { signal });
-  if(!r.ok) throw new Error("photon");
-  const j = await r.json();
-  return (j.features || []).map((f, i) =>{
-    const pr = f.properties || {}, c = f.geometry?.coordinates || [];
-    const street = [pr.housenumber, pr.street].filter(Boolean).join(" ");
-    /* When Photon knows the house number, show the actual address line first.
-       POIs still keep their real name (restaurant, park, hotel, trailhead, etc.). */
-    const name = pr.housenumber && street ? street : (pr.name || street || pr.city || pr.state || pr.country || "Unnamed");
-    return {
-      lat: c[1], lon: c[0], name, rank: i, housenumber: pr.housenumber || "", source:"photon",
-      kind: prettyKind(pr), cc: (pr.countrycode || "").toLowerCase(),
-      ctx: contextLine({
-        street: pr.street, city: pr.city || pr.district || pr.county,
-        state: pr.state, postcode: pr.postcode, country: pr.country,
-        cc: (pr.countrycode || "").toLowerCase()
-      }, name)
-    };
-  }).filter(x => isFinite(x.lat) && isFinite(x.lon));
-}
-
-/* ---------- US address fallback ----------
-   OSM's US house-number coverage is patchy — plenty of real addresses simply
-   aren't mapped, which is why a search can miss a street it draws on the map.
-   The Census geocoder covers every US address via TIGER range interpolation.
-   It's free and keyless; JSONP because CORS there is unreliable. */
-function jsonp(url, ms = 5000){
-  return new Promise((res, rej)=>{
-    const cb = "__lc" + Math.random().toString(36).slice(2);
-    const s = document.createElement("script");
-    const timer = setTimeout(()=>{ cleanup(); rej(new Error("timeout")); }, ms);
-    function cleanup(){ clearTimeout(timer); delete window[cb]; s.remove(); }
-    window[cb] = d =>{ cleanup(); res(d); };
-    s.onerror = ()=>{ cleanup(); rej(new Error("jsonp")); };
-    s.src = url + (url.includes("?") ? "&" : "?") + "callback=" + cb;
-    document.head.appendChild(s);
-  });
-}
-async function fromCensus(q){
-  const url = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress" +
-    "?benchmark=Public_AR_Current&format=jsonp&address=" + encodeURIComponent(q);
-  const j = await jsonp(url);
-  const hits = j?.result?.addressMatches || [];
-  return hits.slice(0, 4).map((m, i) =>{
-    const c = m.coordinates || {};
-    /* matchedAddress is the address asked for. addressComponents.fromAddress is
-       only where the TIGER block's number range begins — using it renames
-       23164 to 23028. The coordinates are already interpolated for the real one. */
-    const parts = String(m.matchedAddress || "").split(",").map(s => s.trim());
-    const line = parts[0] || "";
-    const hn = (line.match(/^(\d+[A-Za-z]?)\b/) || [])[1] || "";
-    return {
-      lat: +c.y, lon: +c.x, name: titleCase(line), rank: i,
-      housenumber: hn, kind: "address", cc: "us", source:"census",
-      ctx: contextLine({
-        city: titleCase(parts[1] || ""), state: parts[2] || "",
-        postcode: parts[3] || "", country: "United States", cc: "us"
-      }, titleCase(line))
-    };
-  }).filter(x => isFinite(x.lat) && isFinite(x.lon));
-}
-function titleCase(s){
-  return String(s).toLowerCase().replace(/\b([a-z])/g, m => m.toUpperCase());
-}
-
-async function fromNominatim(q, near, signal, local){
-  let box = "";
-  if(near){
-    const d = local ? 0.9 : 1.6;
-    box = `&viewbox=${(near.lon-d).toFixed(3)},${(near.lat+d).toFixed(3)},` +
-          `${(near.lon+d).toFixed(3)},${(near.lat-d).toFixed(3)}&bounded=${local ? 1 : 0}`;
-  }
-  if(signal?.aborted) throw new DOMException("Aborted", "AbortError");
-  const j = await queuedNominatimJson(
-    `${NOM}/search?format=jsonv2&limit=12&addressdetails=1${box}&q=${encodeURIComponent(q)}`,
-    4800
-  );
-  if(signal?.aborted) throw new DOMException("Aborted", "AbortError");
-  return j.map((h, i) =>{
-    const a = h.address || {};
-    const city = a.city || a.town || a.village || a.hamlet || a.suburb || a.county || "";
-    const street = [a.house_number, a.road].filter(Boolean).join(" ");
-    const name = h.name || street || city || h.display_name.split(",")[0];
-    const cc = (a.country_code || "").toLowerCase();
-    return {
-      lat: parseFloat(h.lat), lon: parseFloat(h.lon), name, rank: i,
-      housenumber: a.house_number || "",
-      kind: a.house_number ? "address" : (h.type || "place").replace(/_/g, " "),
-      cc, source:"nominatim",
-      ctx: contextLine({ street: a.road, city, state: a.state,
-                         postcode: a.postcode, country: a.country, cc }, name)
-    };
-  }).filter(x => isFinite(x.lat) && isFinite(x.lon));
-}
-
-/* Rank by how well it answers what was typed, then how far it is. Lower wins. */
 const STATE_TOKEN = new RegExp("\\b(" +
   Object.values(ABBR).join("|") + "|" +
   Object.keys(ABBR).join("|") + ")\\b", "i");
-
-function rankHits(list, q, near){
-  const num = leadingNumber(q);
-  /* strip punctuation, or "dr," never matches "dr" */
-  const words = q.toLowerCase().replace(/[.,]/g, " ").split(/\s+/)
-    .filter(w => w.length > 2 && w !== num);
-  /* If they typed a city or state, they meant somewhere specific — maybe an
-     Airbnb three states over. Distance shouldn't drag it under the local noise. */
-  const explicit = /,/.test(q) || STATE_TOKEN.test(q) || words.length >= 3;
-  const distWeight = explicit ? 3 : 15;
-
-  return list.map(h =>{
-    let s = h.rank * 2;
-    if(near){
-      const km = haversine(near, h) / 1000;
-      s += Math.log10(1 + km) * distWeight;
-    }
-    if(num){
-      if(h.housenumber === num) s -= 60;  /* the exact house, wherever it is */
-      else if(h.kind === "address") s -= 4;
-      else if(!h.approx) s += 6;
-      if(h.source === "census") s -= 24; /* authoritative US address-range match */
-    }
-    const hay = (h.name + " " + h.ctx).toLowerCase();
-    if(words.length && words.every(w => hay.includes(w))) s -= 7;
-    /* words that land in the town/state line are the strongest hint of all —
-       it's how you tell the Miami Beach one from the one down the road */
-    const ctxHay = h.ctx.toLowerCase();
-    const ctxHits = words.filter(w => ctxHay.includes(w)).length;
-    s -= Math.min(3, ctxHits) * 8;
-    return { ...h, score: s };
-  }).sort((a, b) => a.score - b.score);
-}
-
-/* Raw OSM named-object fallback for explicit "search more places" taps.
-   Geocoders intentionally index only a subset/ranking of OSM. Overpass can
-   surface named restaurants, parks, trailheads, hotels, shops and other POIs
-   near the current trip without adding another paid database. */
-async function fromOverpass(q, near, signal){
-  if(!near || leadingNumber(q)) return [];
-  const raw = String(q || "").split(",")[0].trim();
-  if(raw.length < 4 || raw.length > 70) return [];
-  const escaped = raw.replace(/[\\.^$|?*+()[\]{}]/g, "\\$&").replace(/"/g, '\\"');
-  const query = `[out:json][timeout:8];(nwr(around:65000,${near.lat.toFixed(5)},${near.lon.toFixed(5)})["name"~"${escaped}",i];);out center tags 35;`;
-  const r = await fetch(OVERPASS, {
-    method:"POST", signal,
-    headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},
-    body:"data=" + encodeURIComponent(query)
-  });
-  if(!r.ok) throw new Error("overpass");
-  const j = await r.json();
-  return (j.elements || []).map((e,i)=>{
-    const t=e.tags||{}, c=e.center||e;
-    const lat=Number(c.lat), lon=Number(c.lon);
-    const kind=(t.amenity||t.tourism||t.leisure||t.shop||t.place||t.highway||t.natural||"place").replace(/_/g," ");
-    const city=t["addr:city"]||t["addr:town"]||t["addr:village"]||t["addr:hamlet"]||"";
-    const state=ABBR[t["addr:state"]]||t["addr:state"]||"";
-    const street=[t["addr:housenumber"],t["addr:street"]].filter(Boolean).join(" ");
-    const ctx=[street,city,state].filter(Boolean).join(", ") || kind;
-    return {lat,lon,name:t.name||t.brand||"Unnamed",rank:i+2,housenumber:t["addr:housenumber"]||"",kind,cc:biasCC||"",ctx,source:"overpass"};
-  }).filter(x=>isFinite(x.lat)&&isFinite(x.lon)&&x.name!=="Unnamed");
-}
-
-function dedupe(list){
-  const seen = new Set();
-  return list.filter(x =>{
-    const k = x.name.toLowerCase() + "|" + x.lat.toFixed(4) + "," + x.lon.toFixed(4);
-    if(seen.has(k)) return false;
-    seen.add(k); return true;
-  });
-}
 
 const reverseAddressCache = new Map();
 /* One queue for every public Nominatim call — forward and reverse — so the
@@ -2959,13 +2979,19 @@ function locate(opts = {}){
       if(watchId !== null) navigator.geolocation.clearWatch(watchId);
       if(best) res(best); else rej(err || new Error("timeout"));
     };
-    /* let the UI stop early once a fix exists — tapping the squeeze screen */
-    if(register) register(()=>{ if(best) finish(); });
-    timer = setTimeout(()=> finish(new Error("timeout")), maxWait);
+    /* tapping the squeeze screen: use the fix if there is one, otherwise back out */
+    if(register) register(()=> finish(new Error("cancelled")));
+    const arm = ms =>{ clearTimeout(timer); timer = setTimeout(()=> finish(new Error("timeout")), ms); };
+    arm(maxWait);
+    /* time spent reading the permission popup shouldn't count against the GPS */
+    navigator.permissions?.query({ name:"geolocation" }).then(p =>{
+      if(p.state === "prompt" && !settled && !best) arm(45000);
+    }).catch(()=>{});
     watchId = navigator.geolocation.watchPosition(
       pos =>{
         const c = pos.coords;
         const cand = { lat:c.latitude, lon:c.longitude, acc:c.accuracy || 0, ts:Date.now(), note:"" };
+        if(!best){ clearTimeout(timer); timer = setTimeout(()=> finish(new Error("timeout")), maxWait); }
         if(!best || cand.acc < best.acc) best = cand;
         if(onProgress) onProgress(best.acc);
         if(best.acc <= target) finish();
@@ -2986,7 +3012,7 @@ function openSqueeze(){
   el.classList.remove("hidden");
   clearTimeout(squeezeHintTimer);
   squeezeHintTimer = setTimeout(()=>{
-    $("#sqHint").textContent = "tap to use this fix";
+    $("#sqHint").textContent = "tap to cancel";
     $("#sqHint").classList.add("on");
   }, 2600);
 }
@@ -3001,15 +3027,19 @@ $("#squeeze").addEventListener("click", ()=>{ if(squeezeEarly) squeezeEarly(); }
 async function squeezeLocate(){
   openSqueeze();
   try{
-    return await locate({
+    const fix = await locate({
       register: fn => { squeezeEarly = fn; },
-      onProgress: acc => { $("#sqAcc").textContent = `\u00b1 ${Math.round(acc)} m`; }
+      onProgress: acc => { $("#sqAcc").textContent = `\u00b1 ${Math.round(acc)} m`; $("#sqHint").textContent = "tap to use this fix"; }
     });
+    setNear({ lat:fix.lat, lon:fix.lon, cc:biasCC, src:"gps" });
+    if(fix.acc > 150) setTimeout(()=> flash(`rough fix, ${fmtAcc(fix.acc)}. try again outside or drag the pin`, { ms:5200 }), 500);
+    return fix;
   } finally {
     closeSqueeze();
   }
 }
 function locateErrorMsg(err){
+  if(err && err.message === "cancelled") return "";
   if(err && err.message === "insecure")
     return "Location needs a secure page (https) — it'll work once this is live on your domain. Search still works below.";
   if(err && err.message === "unsupported")
@@ -3054,8 +3084,72 @@ function tripHash(){
      Multi-pin T links carry two tiny trailer bytes for the preferred base map. */
   return stops.length > 1
     ? encodeTrip(stops, stops[0].ts, ordered, effectiveTripBaseMap())
-    : packPin(pin);
+    /* the short L form has no room for an icon, so a decorated pin uses T */
+    : pin.icon || pin.off ? encodeTrip([pin], pin.ts, true, effectiveTripBaseMap(1)) : packPin(pin);
 }
+
+/* ---------- the address bar is the save file ----------
+   Whatever is on screen is always in the URL, so a refresh, a killed tab or the
+   back button can't lose it. Shared and private trips are left alone: their URL
+   is the published version, and a private one must never appear unlocked. */
+const LAST_KEY = "lemoncoords.last.v1";
+let pageUrl = location.href;
+let pageState = null;
+function setUrl(url, push = false){
+  pageState = { view:"pin", mine:!isRecipient };
+  try{ history[push ? "pushState" : "replaceState"](pageState, "", url); }catch{}
+  pageUrl = location.href;
+}
+function tripUrl(){ return location.pathname + "#" + tripHash(); }
+function canSyncUrl(){
+  return !!stops.length && !sharedTrip && !privateHash && !$("#pinPage").classList.contains("hidden");
+}
+function syncUrl(){
+  if(!canSyncUrl()) return;
+  if(location.hash !== "#" + tripHash()) setUrl(tripUrl());
+  rememberLast();
+  paintStale();
+}
+let keptOff = null;
+function rememberLast(){
+  if(stops === keptOff || isRecipient || sharedTrip || privateHash || !stops.length) return;
+  store.set(LAST_KEY, JSON.stringify({ hash:tripHash(), n:stops.length, label:stops.map(s => s.note).find(Boolean) || "", at:Date.now(),
+    short:lastShort?.trip === stops ? { url:lastShort.url, hash:lastShort.hash } : undefined }));
+}
+function readLast(){
+  try{
+    const j = JSON.parse(store.get(LAST_KEY) || "null");
+    return j && j.hash && Date.now() - j.at < 30 * 86400000 ? j : null;
+  }catch{ return null; }
+}
+/* after a refresh, still know which short link belongs to this trip */
+function restoreShort(last){
+  if(last?.short && last.hash === tripHash()){ lastShort = { ...last.short, trip:stops }; rememberLast(); }
+  paintStale();
+}
+function paintResume(){
+  const last = readLast();
+  $("#resumeBtn").classList.toggle("hidden", !last);
+  if(last) $("#resumeText").textContent = last.n > 1 ? `back to your last trip, ${last.n} pins` : `back to ${last.label || "your last pin"}`;
+}
+$("#resumeBtn").addEventListener("click", ()=>{
+  const last = readLast();
+  const trip = last && decodeTrip(last.hash), one = last && !trip && unpackPin(last.hash);
+  if(!trip && !one){ store.del(LAST_KEY); paintResume(); return; }
+  startFresh();
+  if(trip) ordered = trip.ordered;
+  openPin(trip ? trip.stops : [one], { defaultBaseMap:trip?.defaultBaseMap });
+  restoreShort(last);
+});
+/* a brand-new pin shouldn't inherit anything from the last thing on screen */
+function startFresh(){
+  isRecipient = false;
+  ordered = true;
+  dragging = false;
+  $("#dragBtn").textContent = "adjust pin";
+  $("#dragBtn").setAttribute("aria-pressed", "false");
+}
+function openFreshPin(p){ startFresh(); openPin(p); }
 
 /* ---------- private trips ----------
    A private trip's stops are encrypted with the lemon password before they
@@ -3103,8 +3197,8 @@ async function decryptTrip(hash, password){
 }
 
 /* recipient side: hold the private hash, show the field, and only open the
-   trip once the password actually decrypts it.  After a successful open, the
-   lemon password is encrypted with a browser-local device key and kept for
+   trip once the password actually decrypts it. Only if they tick the box is the
+   lemon password encrypted with a browser-local device key and kept for
    fourteen days. It is never sent to the Worker; clearing this site's browser
    data forgets it immediately. */
 let privateHash = null;
@@ -3159,7 +3253,7 @@ async function readRememberedPrivatePassword(hash){
 function forgetRememberedPrivatePassword(hash){
   try{ localStorage.removeItem(privateRememberStoreKey(hash)); }catch{}
 }
-async function finishPrivateUnlock(password, { quiet = false, remember = true } = {}){
+async function finishPrivateUnlock(password, { quiet = false, remember = false } = {}){
   try{
     const inner = await decryptTrip(privateHash, password);
     const single = unpackPin(inner);
@@ -3199,10 +3293,14 @@ async function openPrivateGate(hash){
     const msg = $("#lockMsg");
     msg.textContent = "opening with the lemon password remembered on this browser…";
     msg.classList.remove("bad");
-    if(await finishPrivateUnlock(remembered, { quiet:true, remember:false })) return;
+    if(await finishPrivateUnlock(remembered, { quiet:true })){
+      flash("opened with your saved password", { action:"forget it", ms:6000, onAction(){ forgetRememberedPrivatePassword(hash); flash("forgotten. it'll ask next time"); } });
+      return;
+    }
     forgetRememberedPrivatePassword(hash);
     msg.textContent = "";
   }
+  $("#lockRemember").checked = false;
   setTimeout(()=> $("#lockPassword").focus(), 120);
 }
 async function tryPrivateUnlock(){
@@ -3210,7 +3308,7 @@ async function tryPrivateUnlock(){
   if(!pw) return;
   const btn = $("#lockGo");
   btn.disabled = true; btn.textContent = "squeezing\u2026";
-  try{ await finishPrivateUnlock(pw); }
+  try{ await finishPrivateUnlock(pw, { remember:$("#lockRemember").checked }); }
   finally{ btn.disabled = false; btn.textContent = "Open it"; }
 }
 function pinUrl(){
@@ -3224,9 +3322,9 @@ function pinUrl(){
 
 /* ---------- theme (same lemon, midnight grove) ---------- */
 const store = {
-  get k(){ return null; },
   get(k){ try{ return localStorage.getItem(k); }catch{ return null; } },
-  set(k, v){ try{ localStorage.setItem(k, v); }catch{} }
+  set(k, v){ try{ localStorage.setItem(k, v); }catch{} },
+  del(k){ try{ localStorage.removeItem(k); }catch{} }
 };
 function themeIcon(dark){
   return dark
@@ -3246,7 +3344,9 @@ function applyTheme(t, save){
   document.querySelector('meta[name="theme-color"]').content = dark ? "#15150F" : "#FFFDF4";
   if(save) store.set("lemoncoords.theme", dark ? "dark" : "light");
 }
-applyTheme(store.get("lemoncoords.theme") || "light");
+const deviceDark = window.matchMedia?.("(prefers-color-scheme: dark)");
+applyTheme(store.get("lemoncoords.theme") || (deviceDark?.matches ? "dark" : "light"));
+deviceDark?.addEventListener?.("change", e =>{ if(!store.get("lemoncoords.theme")) applyTheme(e.matches ? "dark" : "light"); });
 $("#themetoggle").addEventListener("click", ()=>{
   applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
 });
@@ -3255,9 +3355,10 @@ $("#themetoggle").addEventListener("click", ()=>{
 function showFront(){
   $("#front").classList.remove("hidden");
   $("#pinPage").classList.add("hidden");
-  clearResults();
-  $("#searchBox").value = "";
-  $("#searchBox").classList.remove("busy");
+  if(pickMode) exitPickMode(); else clearResults();
+  leaveSearchMode();
+  paintResume();
+  paintStale();
   $("#frontError").classList.add("hidden");
 }
 function showPinPage(){
@@ -3266,16 +3367,53 @@ function showPinPage(){
 }
 $("#brandlink").addEventListener("click", e=>{
   e.preventDefault();
+  commitNote();
   requestUnsavedLeave(()=>{
-    clearSharedTripContext();
-    history.pushState(null, "", location.pathname);
+    leaveTrip();
+    if(!$("#pinPage").classList.contains("hidden") || pickMode || location.hash) setUrl(location.pathname, true);
     showFront();
   });
 });
+/* an unlocked private trip shouldn't linger in memory once it's closed */
+function leaveTrip(){
+  const wasPrivate = !!privateHash || !!sharedTrip?.isPrivate;
+  clearSharedTripContext();
+  if(wasPrivate){ stops = []; pin = null; active = 0; mapSelected = 0; }
+}
+
+/* Back and Escape close whatever is on top before they leave anything. */
+function closeTopLayer(){
+  const open = id => !$(id).classList.contains("hidden");
+  if(open("#pointDelete")) closePointDelete();
+  else if(open("#iconPop")) closeIconPicker();
+  else if(open("#unsavedSheet")) closeUnsavedSheet();
+  else if(open("#tripEditSheet")) closeTripEditor();
+  else if(open("#exportSheet")) closeExportSheet();
+  else if(open("#sharedSheet")) closeSharedSheet();
+  else if(open("#sheet")) closeSheet();
+  else if(open("#iosSheet")) $("#iosSheet").classList.add("hidden");
+  else if(open("#tripSheet")) closeTripSheet();
+  else if(fsRouteOpen) setFsRouteOpen(false);
+  else if(mapFullscreen) setMapFullscreen(false);
+  else if($("#front").classList.contains("searching")){ frontSearch.reset(); $("#searchBox").blur(); leaveSearchMode(); }
+  else if(pickMode) $("#pickCancel").click();
+  else return false;
+  return true;
+}
+document.addEventListener("keydown", e =>{
+  if(e.key === "Escape" && !e.defaultPrevented && closeTopLayer()) e.preventDefault();
+});
 let sharedHistoryBypass = false;
-window.addEventListener("popstate", ()=>{
+window.addEventListener("popstate", e =>{
+  /* a null state is a link typed or pasted into the address bar, not Back */
+  if(e.state && closeTopLayer()){
+    try{ history.pushState(pageState, "", pageUrl); }catch{}
+    return;
+  }
+  if(!e.state) for(let n = 0; n < 8 && closeTopLayer(); n++){ /* clear the deck for the new link */ }
+  commitNote();
   if(!sharedHistoryBypass && hasUnpublishedSharedChanges() && sharedTrip?.guardUrl){
-    history.pushState({ view:"pin" }, "", sharedTrip.guardUrl);
+    history.pushState(pageState, "", sharedTrip.guardUrl);
     requestUnsavedLeave(()=>{
       sharedHistoryBypass = true;
       history.back();
@@ -3284,25 +3422,31 @@ window.addEventListener("popstate", ()=>{
     return;
   }
   const rawHash = location.hash.slice(1);
+  leaveTrip();
+  isRecipient = !e.state?.mine;
+  pageUrl = location.href;
+  pageState = e.state || { view:"pin", mine:false };
+  if(!e.state) try{ history.replaceState(pageState, "", location.href); }catch{}
   if(rawHash.startsWith("P")){
-    clearSharedTripContext();
     isRecipient = true;
     sharedTrip = sharedStateFromLocation();
     openPrivateGate(rawHash);
     return;
   }
+  $("#lockScreen").classList.add("hidden");
   const got = readHash();
   if(got){
-    clearSharedTripContext();
+    if(pickMode) exitPickMode();
     sharedTrip = sharedStateFromLocation();
     ordered = got.ordered;
     openPin(got.stops, { push:false, defaultBaseMap:got.defaultBaseMap });
     if(sharedTrip) initSharedTrip();
   }else{
-    clearSharedTripContext();
     showFront();
+    if(rawHash) frontError(BROKEN_LINK);
   }
 });
+const BROKEN_LINK = "That link came through broken. Part of it probably got cut off, so ask them to send it again.";
 
 /* ---------- map ---------- */
 const TILES = {
@@ -3385,7 +3529,9 @@ function trailVectorStyle(p, zoom){
   const lowVisibility = ["bad","horrible","no"].includes(String(p?.trail_visibility || "").toLowerCase());
   const dashArray = isTrack ? (zoom >= 15 ? "9 5" : "7 5")
     : (informal || lowVisibility) ? (zoom >= 15 ? "3 5" : "2 4") : null;
-  const casing = satellite ? "#23241B" : (currentTheme() === "dark" ? "#15150F" : "#FFFDF4");
+  /* yellow vanishes on the tan drawn map, so trails go forest green there */
+  const casing = satellite ? "#23241B" : "#FFFDF4";
+  const ink = satellite ? "#F4CE3E" : "#2F5D27";
 
   return [
     {
@@ -3393,7 +3539,7 @@ function trailVectorStyle(p, zoom){
       lineCap:"round", lineJoin:"round", fill:false, interactive:false
     },
     {
-      color:"#F4CE3E", weight:inner, opacity:alpha,
+      color:ink, weight:inner, opacity:alpha,
       dashArray, lineCap:"round", lineJoin:"round", fill:false, interactive:false
     }
   ];
@@ -3447,6 +3593,9 @@ function setOutdoorsOverlay(force){
   syncSatelliteReferenceLayers();
   if(!outdoorsOn){ removeOutdoorsOverlay(); updateOutdoorsDensity(); updateOutdoorsButton(); return; }
 
+  if(!outdoorsTrails && !L.vectorGrid?.protobuf){
+    loadLib("vectorgrid").then(()=>{ if(outdoorsOn && !outdoorsTrails) setOutdoorsOverlay(); }).catch(()=>{});
+  }
   if(!outdoorsTrails && L.vectorGrid?.protobuf){
     const hidden = hiddenTrailVectorStyle;
     outdoorsTrails = L.vectorGrid.protobuf(TILES.trails, {
@@ -3570,7 +3719,7 @@ function renderLandInfo(parcelFeature, publicFeature, statusText=""){
   if(!parcel && !pub){
     const empty = document.createElement("p");
     empty.className = "landinfostatus";
-    empty.textContent = "No parcel or PAD-US public-land record was returned for this spot.";
+    empty.textContent = "Not public land, as far as the federal map knows.";
     body.append(empty);
   }
 }
@@ -3619,7 +3768,7 @@ async function inspectLandAt(latlng){
     }catch{}
   }
   let status = "tap another parcel to inspect it";
-  if(parcelResult.unavailable) status = "parcel boundaries are on · owner details need the optional Regrid connection";
+  if(parcelResult.unavailable) status = "parcel lines and public land only. owner names aren't on here yet";
   else if(parcelResult.failed) status = "parcel owner lookup is temporarily unavailable · public-land data still works";
   renderLandInfo(parcelFeature, publicFeature, status);
 }
@@ -3844,19 +3993,27 @@ function applyLemonBasemapPalette(gl, theme = currentTheme()){
 
 function addDrawnBasemap(){
   if(!L.maplibreGL || !window.maplibregl) return null;
-  const glLayer = L.maplibreGL({
-    style:TILES.drawnStyle,
-    interactive:false,
-    attributionControl:false,
-    pitchWithRotate:false,
-    dragRotate:false
-  }).addTo(map);
-  const gl = glLayer.getMaplibreMap();
+  let glLayer = null, gl = null;
+  try{
+    glLayer = L.maplibreGL({
+      style:TILES.drawnStyle,
+      interactive:false,
+      attributionControl:false,
+      pitchWithRotate:false,
+      dragRotate:false
+    }).addTo(map);
+    gl = glLayer.getMaplibreMap();
+  }catch(err){
+    /* no WebGL on this device: fall back to plain tiles */
+    try{ glLayer?.remove(); }catch{}
+    return null;
+  }
   const paint = ()=> applyLemonBasemapPalette(gl, currentTheme());
   if(gl.loaded()) paint(); else gl.once('load', paint);
   return glLayer;
 }
 
+let drawnLibTried = false;
 function setTiles(force){
   const key = satellite ? "sat" : `drawn-${currentTheme()}`;
   if(tileKey === key && !force) return;
@@ -3877,6 +4034,14 @@ function setTiles(force){
        Older builds loaded two invisible Esri reference layers even when off,
        tripling satellite tile traffic on some multi-pin views. */
   }else{
+    if(!window.maplibregl && !drawnLibTried){
+      /* the drawn map's engine loads on first use; draw it the moment it lands */
+      drawnLibTried = true;
+      loadMaplibre().catch(()=>{}).then(()=>{ if(!satellite) setTiles(true); });
+      setOutdoorsOverlay(true);
+      finishTileButton();
+      return;
+    }
     tileLayer = addDrawnBasemap();
     /* Graceful fallback only if WebGL/MapLibre is unavailable. No styling layer
        is stacked above it; the fallback itself is the sole basemap. */
@@ -3887,17 +4052,22 @@ function setTiles(force){
       }).addTo(map);
     }
   }
-  /* Satellite photography is never color-filtered. */
-  document.getElementById("map").classList.toggle("sat", satellite);
-  if(satBtn){
-    satBtn.innerHTML = satellite ? MAP_ICON : SAT_ICON;
-    satBtn.setAttribute("aria-pressed", satellite);
-    satBtn.setAttribute("aria-label", satellite ? "Show the drawn map" : "Show satellite imagery");
-    satBtn.title = satellite ? "Map" : "Satellite";
-  }
+  finishTileButton();
   /* Recreate the optional trail overlay and retune the satellite-only road
      reference for whichever base is currently underneath it. */
   setOutdoorsOverlay(true);
+}
+/* gold disappears into the tan drawn map, so the route line switches with it */
+function routeInk(){ return satellite ? { color:"#F4CE3E", opacity:.95 } : { color:"#23241B", opacity:.7 }; }
+function finishTileButton(){
+  tripLine?.setStyle(routeInk());
+  /* Satellite photography is never color-filtered. */
+  document.getElementById("map").classList.toggle("sat", satellite);
+  if(!satBtn) return;
+  satBtn.innerHTML = satellite ? MAP_ICON : SAT_ICON;
+  satBtn.setAttribute("aria-pressed", satellite);
+  satBtn.setAttribute("aria-label", satellite ? "Show the drawn map" : "Show satellite imagery");
+  satBtn.title = satellite ? "Map" : "Satellite";
 }
 
 const SAT_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
@@ -3930,9 +4100,7 @@ const RESTORE_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none
     stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 const LOCATION_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
-  <circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8"/>
-  <circle cx="12" cy="12" r="1.45" fill="currentColor"/>
-  <path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M20 4 3.8 10.6l7 2.6 2.6 7L20 4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
 </svg>`;
 
 /* zoom back out to the whole trip — only worth showing when there is one */
@@ -4195,6 +4363,8 @@ function currentRouteNumbers(){
 }
 
 /* redraw every stop, the line between them, and the accuracy ring */
+/* a pin and its name stand about 95px tall, so the top edge needs the most room */
+const TRIP_FIT = { paddingTopLeft:[66, 104], paddingBottomRight:[66, 44], maxZoom:17 };
 function drawStops(recenter){
   markers.forEach(m => m.remove());
   markers = [];
@@ -4227,8 +4397,9 @@ function drawStops(recenter){
     m.on("dragend", ()=>{
       if(!canChangeTrip()){ drawStops(false); return; }
       const ll = m.getLatLng();
-      s.lat = ll.lat; s.lon = ll.lng;
+      s.lat = ll.lat; s.lon = wrapLon(ll.lng);
       s.acc = 0;                       /* hand-placed = exact */
+      s.exact = true;
       s.ts = Date.now();
       s.addr = null;
       refreshPin({ recenter: false });
@@ -4242,7 +4413,7 @@ function drawStops(recenter){
   const onRoute = stops.filter(s => !s.off);
   if(multi && ordered && onRoute.length > 1){
     tripLine = L.polyline(onRoute.map(s => [s.lat, s.lon]), {
-      color: "#DDB32A", weight: 2.5, opacity: .75, dashArray: "7 7"
+      ...routeInk(), weight: 2.5, dashArray: "7 7"
     }).addTo(map);
   }
 
@@ -4255,7 +4426,7 @@ function drawStops(recenter){
   }
 
   if(recenter){
-    if(multi) map.fitBounds(L.latLngBounds(stops.map(s => [s.lat, s.lon])).pad(0.22));
+    if(multi) map.fitBounds(L.latLngBounds(stops.map(s => [s.lat, s.lon])), TRIP_FIT);
     else map.setView([pin.lat, pin.lon], pin.acc > 200 ? 15 : 17);
   }
   updateMapSelectionUI();
@@ -4291,6 +4462,7 @@ function focusActiveStop(){
 }
 
 function setActive(i){
+  commitNote();
   active = Math.max(0, Math.min(i, stops.length - 1));
   pin = stops[active];
   mapSelected = active;
@@ -4316,9 +4488,8 @@ function updateAllButton(){
   allBtn.setAttribute("aria-label", allBtn.title);
   allBtn.innerHTML = overview
     ? `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
-         <circle cx="12" cy="12" r="5.2" stroke="currentColor" stroke-width="1.8"/>
-         <circle cx="12" cy="12" r="1.8" fill="currentColor"/>
-         <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+         <path d="M12 20.4s6-5.4 6-10a6 6 0 1 0-12 0c0 4.6 6 10 6 10Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+         <circle cx="12" cy="10.3" r="2" fill="currentColor"/>
        </svg>`
     : `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
          <path d="M9 4.2H4.2V9M15 4.2h4.8V9M9 19.8H4.2V15M15 19.8h4.8V15"
@@ -4330,7 +4501,7 @@ function updateAllButton(){
 function showWholeTrip(){
   if(stops.length < 2){ focusActiveStop(); return; }
   if(isWholeTripView()){ focusActiveStop(); return; }
-  map.flyToBounds(L.latLngBounds(stops.map(s => [s.lat, s.lon])).pad(0.22), { duration: .6 });
+  map.flyToBounds(L.latLngBounds(stops.map(s => [s.lat, s.lon])), { ...TRIP_FIT, duration: .6 });
 }
 
 let unlocked = false;
@@ -4366,7 +4537,11 @@ function updateMapSelectionUI(){
   }
   markers.forEach(m => m.unbindTooltip?.());
   if(chosen && note && markers[mapSelected]){
-    markers[mapSelected].bindTooltip(note, {
+    /* A note comes from whoever made the link. Handing Leaflet a string would
+       run it as HTML, so it always goes in as plain text. */
+    const label = document.createElement("span");
+    label.textContent = note;
+    markers[mapSelected].bindTooltip(label, {
       permanent:true, direction:"top", offset:[0,-51], className:"map-note-tooltip", opacity:1
     }).openTooltip();
   }
@@ -4432,11 +4607,6 @@ function setMapFullscreen(on, fromNative = false){
 document.addEventListener("fullscreenchange", ()=>{
   if(mapFullscreen && !document.fullscreenElement) setMapFullscreen(false, true);
 });
-window.addEventListener("keydown", e=>{
-  if(e.key !== "Escape") return;
-  if(fsRouteOpen){ setFsRouteOpen(false); e.preventDefault(); }
-  else if(mapFullscreen && !document.fullscreenElement) setMapFullscreen(false, true);
-});
 $("#fsRouteBtn")?.addEventListener("click", ()=>{
   const opening = !(fsRouteOpen && fsRouteHost === "fullscreen");
   setFsRouteOpen(opening, "fullscreen");
@@ -4492,7 +4662,7 @@ function refreshPin(opts = {}){
 
   $("#dropWhen").textContent = fmtWhen(pin.ts);
   $("#dropAgo").textContent = fmtAgo(pin.ts);
-  $("#dropAcc").textContent = pin.acc > 3 ? `\u00b1 ${Math.round(pin.acc)} m` : "exact";
+  $("#dropAcc").textContent = pin.acc > 3 ? fmtAcc(pin.acc) : pin.exact ? "exact" : "";
   const noteEl = $("#pinNote");
   noteEl.textContent = pin.note || "";
   noteEl.classList.toggle("hidden", !pin.note);
@@ -4531,6 +4701,7 @@ function refreshPin(opts = {}){
     }).catch(()=>{ if(pin === target) $("#addrVal").textContent = "Approximate address unavailable right now."; });
   }
 
+  syncUrl();
   renderQR();
   syncSharedDirty();
 }
@@ -4556,20 +4727,40 @@ function shortQrFingerprint(text){
   return `${a.toString(36)}.${b.toString(36)}.${text.length}`;
 }
 
-function rememberShortForQr(url){
+function rememberShortForQr(url, info = {}){
   const hash = tripHash();
-  madeShortForQr = { hash, url };
-  try{ localStorage.setItem(SHORT_QR_PREFIX + shortQrFingerprint(hash), url); }catch{}
+  madeShortForQr = { hash, url, expiresAt:info.expiresAt || null, isPrivate:!!info.isPrivate, editable:!!info.editable };
+  store.set(SHORT_QR_PREFIX + shortQrFingerprint(hash), JSON.stringify(madeShortForQr));
 }
 
-function rememberedShortForQr(hash){
+const shortChecked = new Set();
+function rememberedShort(hash){
+  const key = SHORT_QR_PREFIX + shortQrFingerprint(hash);
   try{
-    const url = localStorage.getItem(SHORT_QR_PREFIX + shortQrFingerprint(hash)) || "";
-    if(!url) return "";
-    const parsed = new URL(url);
-    if(parsed.origin !== new URL(SHORTENER).origin) return "";
-    return url;
-  }catch{ return ""; }
+    const raw = store.get(key) || "";
+    if(!raw) return null;
+    const made = raw[0] === "{" ? JSON.parse(raw) : { hash, url:raw, old:true };
+    if(new URL(made.url).origin !== new URL(SHORTENER).origin) return null;
+    if(made.expiresAt && made.expiresAt * 1000 <= Date.now()){ store.del(key); return null; }
+    /* older entries never saved an expiry, so ask once whether it's still alive */
+    if(made.old && !shortChecked.has(made.url)){
+      shortChecked.add(made.url);
+      fetch(`${SHORTENER}/api/links/${made.url.split("/").pop()}/meta`).then(async r =>{
+        if(r.status === 404 || r.status === 410){ store.del(key); renderQR(); return; }
+        if(!r.ok) return;
+        const j = await r.json();
+        store.set(key, JSON.stringify({ hash, url:made.url, expiresAt:j.expiresAt || null, isPrivate:!!j.isPrivate, editable:!!j.editable }));
+      }).catch(()=>{});
+    }
+    return made;
+  }catch{ return null; }
+}
+/* the short link already made for exactly what's on screen, if there is one */
+function madeShort(){
+  if(!stops.length || !SHORTENER) return null;
+  const hash = tripHash();
+  if(madeShortForQr?.hash === hash && !(madeShortForQr.expiresAt && madeShortForQr.expiresAt * 1000 <= Date.now())) return madeShortForQr;
+  return rememberedShort(hash);
 }
 
 function qrUrl(){
@@ -4577,22 +4768,26 @@ function qrUrl(){
   const shared = originalSharedUrl();
   if(shared) return shared;
 
-  const hash = tripHash();
-  if(madeShortForQr?.hash === hash && madeShortForQr.url) return madeShortForQr.url;
-
-  const remembered = rememberedShortForQr(hash);
-  return remembered || pinUrl();
+  return madeShort()?.url || pinUrl();
 }
 
 function renderQR(){
   const el = $("#qr");
-  el.innerHTML = "";
-  new QRCode(el, {
-    text: qrUrl(),
-    width: 512, height: 512,
-    colorDark: "#23241B", colorLight: "#FFFDF4",
-    correctLevel: QRCode.CorrectLevel.M
-  });
+  /* A long trip can hold more than a QR code can. Try the roomier setting, then
+     say so. It must never throw, or the rest of the page stops loading. */
+  for(const level of [QRCode.CorrectLevel.M, QRCode.CorrectLevel.L]){
+    el.innerHTML = "";
+    try{
+      new QRCode(el, {
+        text: qrUrl(),
+        width: 512, height: 512,
+        colorDark: "#23241B", colorLight: "#FFFDF4",
+        correctLevel: level
+      });
+      return;
+    }catch{}
+  }
+  el.innerHTML = '<p class="qrtoolong">Too much trip for one QR code. Make a short link and it\'ll fit.</p>';
 }
 
 function openPin(p, opts = {}){
@@ -4615,7 +4810,7 @@ function openPin(p, opts = {}){
   $("#farWrap").classList.toggle("hidden", !isRecipient);
   if(!map) initMap();
   else setTiles(true);
-  if(push) history.pushState({ view:"pin" }, "", location.pathname + location.hash);
+  if(push) setUrl(sharedTrip || privateHash ? location.pathname + location.hash : tripUrl(), true);
   refreshPin();
 
   if(creatingMap && satellite !== wantsSatellite){
@@ -4629,23 +4824,35 @@ function openPin(p, opts = {}){
   }
 }
 
-/* note → url, debounced */
+/* The note is saved to the pin it was typed on, even if they move to another
+   stop or hit share before the pause is up. */
+let notePending = null;
+function commitNote(){
+  clearTimeout(noteTimer);
+  if(!notePending) return;
+  const { stop, value } = notePending;
+  notePending = null;
+  stop.note = value.trim();
+  if(stop !== pin) return;
+  const noteEl = $("#pinNote");
+  noteEl.textContent = pin.note;
+  noteEl.classList.toggle("hidden", !pin.note);
+  updateMapSelectionUI();
+  syncUrl();
+  renderQR();
+  syncSharedDirty();
+}
 $("#noteInput").addEventListener("input", ()=>{
   if(blockSharedChange()){
     $("#noteInput").value = pin.note || "";
     return;
   }
+  notePending = { stop:pin, value:$("#noteInput").value };
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(()=>{
-    pin.note = $("#noteInput").value.trim();
-    const noteEl = $("#pinNote");
-    noteEl.textContent = pin.note;
-    noteEl.classList.toggle("hidden", !pin.note);
-    updateMapSelectionUI();
-    renderQR();
-    syncSharedDirty();
-  }, 400);
+  noteTimer = setTimeout(commitNote, 400);
 });
+$("#noteInput").addEventListener("change", commitNote);
+window.addEventListener("pagehide", commitNote);
 
 /* copies */
 $("#landInfoClose")?.addEventListener("click", hideLandInfo);
@@ -4662,6 +4869,7 @@ document.querySelectorAll("[data-copy]").forEach(btn=>{
 /* native share, never forced */
 async function sharePin(){
   const url = pinUrl();
+  window.__lcUsed?.();
   if(navigator.share){
     try{ await navigator.share({ title: "LEMONCOORDS.", text: "Here's my pin —", url }); }
     catch{ /* user backed out — that's fine */ }
@@ -4671,17 +4879,25 @@ async function sharePin(){
 /* ---------- share sheet (the moon screen, but for a pin) ---------- */
 let sheetFrom = "pin";   /* "pin" | "quick" */
 function originalSharedUrl(){
-  return sharedTrip?.slug ? `${SHORTENER}/${encodeURIComponent(sharedTrip.slug)}` : "";
+  return sharedTrip?.slug && !sharedTrip.gone ? `${SHORTENER}/${encodeURIComponent(sharedTrip.slug)}` : "";
 }
 
 function openSheet(from){
   sheetFrom = from;
+  commitNote();
   $("#sheetMoon").innerHTML = bigMoonLemon(moonPhase(), 210);
   $("#sheetUrl").textContent = pinUrl();
   $("#sheetOpen").classList.toggle("hidden", from === "pin");
 
-  const original = originalSharedUrl();
+  const made = originalSharedUrl() ? null : madeShort();
+  const original = originalSharedUrl() || made?.url || "";
+  $("#originalLabel").textContent = made || !isRecipient ? "Your short link" : "Original custom link";
+  $("#originalShortShare").textContent = made ? "Send it" : "Send custom";
+  $("#originalShortCopy").textContent = made ? "Copy" : "Copy custom";
+  $("#originalMeta").textContent = made ? shortSummary(made) : "";
+  $("#fullLinkLabel").textContent = made?.isPrivate ? "Full link, not locked" : "Full link";
   $("#originalShare").classList.toggle("hidden", !original);
+  peekCard("#originalCard", original);
   $("#fullLinkLabel").classList.toggle("hidden", !original);
   /* the short-link form stays folded away behind a button so the share sheet
      opens clean — one tap unfolds it */
@@ -4698,6 +4914,16 @@ function openSheet(from){
   }
   $("#sheet").classList.remove("hidden");
 }
+/* Show the picture their friends will see. Loading it here also gets it drawn and
+   saved ahead of time, so it's ready the second the link is sent. */
+function peekCard(id, url){
+  const fig = $(id), img = fig.querySelector("img");
+  fig.classList.add("hidden");
+  if(!url) return;
+  img.onload = ()=> fig.classList.toggle("hidden", img.naturalWidth < 400);
+  img.onerror = ()=> fig.classList.add("hidden");
+  img.src = `${url}/card.png?v=${sharedTrip?.revision || 1}.${shortQrFingerprint(tripHash())}`;
+}
 function closeSheet(){
   $("#sheet").classList.add("hidden");
 }
@@ -4709,14 +4935,7 @@ $("#squeezeOpen").addEventListener("click", ()=>{
 });
 $("#shareTopBtn").addEventListener("click", ()=> openSheet("pin"));
 $("#sheetClose").addEventListener("click", closeSheet);
-document.addEventListener("keydown", e=>{
-  if(e.key !== "Escape") return;
-  if(!$("#exportSheet").classList.contains("hidden")) closeExportSheet();
-  else if(!$("#sharedSheet").classList.contains("hidden")) closeSharedSheet();
-  else if(!$("#sheet").classList.contains("hidden")) closeSheet();
-  else if(!$("#iosSheet").classList.contains("hidden")) $("#iosSheet").classList.add("hidden");
-});
-$("#sheetCopy").addEventListener("click", ()=> copyText(pinUrl(), "link copied, smooth"));
+$("#sheetCopy").addEventListener("click", ()=>{ copyText(pinUrl(), "link copied, smooth"); window.__lcUsed?.(); });
 $("#sheetShare").addEventListener("click", sharePin);
 $("#originalShortCopy").addEventListener("click", ()=> copyText($("#originalShortUrl").dataset.url, "custom link copied"));
 $("#originalShortShare").addEventListener("click", async ()=>{
@@ -4729,7 +4948,7 @@ $("#originalShortShare").addEventListener("click", async ()=>{
 $("#sheetOpen").addEventListener("click", ()=>{
   sheetFrom = "pin";
   closeSheet();
-  openPin(pin, { push:false });
+  openPin(pin);
 });
 
 
@@ -4737,7 +4956,6 @@ $("#sheetOpen").addEventListener("click", ()=>{
 const LEMON_FILE_TYPE = "application/vnd.lemoncoords.trip+json";
 let exportSelected = new Set();
 let exportBusy = false;
-const exportTileBitmaps = new Map();
 
 function exportTripTitle(){
   if(sharedTrip?.slug) return sharedTrip.slug.replace(/[-_]+/g," ").replace(/\b\w/g,c=>c.toUpperCase());
@@ -4820,6 +5038,7 @@ function renderExportPoints(){
 }
 function openExportSheet(){
   if(!stops.length) return;
+  commitNote();
   exportSelected = new Set(stops.map((_,i)=>i));
   $("#exportMoon").innerHTML = bigMoonLemon(moonPhase(), 128);
   $("#exportPrivateNote").classList.toggle("hidden", !sharedTrip?.isPrivate);
@@ -4895,7 +5114,7 @@ $("#exportText").addEventListener("click",()=>runExport(async()=>{
     try{ await navigator.share({title:exportTripTitle(),text:body}); setExportStatus("Ready to send.","good"); return; }
     catch(err){ if(err?.name === "AbortError") return; }
   }
-  await copyText(body,"trip text copied"); setExportStatus("Text copied — paste it into Messages, Notes, or email.","good");
+  if(await copyText(body,"trip text copied")) setExportStatus("Text copied. Paste it into Messages, Notes, or email.","good");
 }));
 
 $("#exportCsv").addEventListener("click",()=>runExport(async()=>{
@@ -4917,33 +5136,31 @@ $("#exportGeojson").addEventListener("click",()=>runExport(async()=>{
 function canvasBlob(canvas,type="image/png",quality=.92){
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("Couldn't build the image.")),type,quality));
 }
-async function exportShareOrDownload(blob,filename,title){
-  const file=new File([blob],filename,{type:blob.type});
-  if(navigator.canShare?.({files:[file]}) && navigator.share){
-    try{ await navigator.share({files:[file],title}); return true; }catch(err){ if(err?.name === "AbortError") return true; }
-  }
-  downloadBlob(blob,filename); return false;
-}
 $("#exportImage").addEventListener("click",()=>runExport(async()=>{
   const entries=exportEntries(); const width=1080, margin=84, header=180, row=118, footer=90;
   const height=header + entries.length*row + footer;
   const c=document.createElement("canvas"); c.width=width; c.height=height; const x=c.getContext("2d");
+  await Promise.all(["640 38px Fraunces","560 25px Fraunces","500 18px 'Instrument Sans'"].map(f=>document.fonts?.load(f).catch(()=>{})));
+  const DISPLAY="Fraunces, Georgia, serif",BODY="'Instrument Sans', Arial, sans-serif";
+  /* trim to what actually fits, never off the edge */
+  const fit=(text,max)=>{ let t=String(text||""); if(x.measureText(t).width<=max) return t;
+    const letters=[...t]; while(letters.length && x.measureText(letters.join("").trimEnd()+"…").width>max) letters.pop(); return letters.join("").trimEnd()+"…"; };
   x.fillStyle="#FFFDF4";x.fillRect(0,0,width,height);
   x.fillStyle="#F4CE3E";x.strokeStyle="#23241B";x.lineWidth=5;x.beginPath();x.arc(margin+38,72,31,0,Math.PI*2);x.fill();x.stroke();
   x.fillStyle="#628C45";x.beginPath();x.ellipse(margin+63,43,17,8,-.55,0,Math.PI*2);x.fill();
-  x.fillStyle="#23241B";x.font="600 38px Georgia, serif";x.fillText("LEMONCOORDS.",margin+88,82);
-  x.font="600 29px Georgia, serif";x.fillText(exportTripTitle(),margin,140);
-  x.font="500 18px Arial, sans-serif";x.fillStyle="#7D7A6B";x.fillText(`${entries.length} ${entries.length===1?"pin":"pins"} · saved ${new Date().toLocaleDateString()}`,margin,169);
+  x.fillStyle="#23241B";x.font=`640 38px ${DISPLAY}`;x.fillText("LEMONCOORDS.",margin+88,82);
+  x.font=`560 29px ${DISPLAY}`;x.fillText(fit(exportTripTitle(),width-margin*2),margin,140);
+  x.font=`500 18px ${BODY}`;x.fillStyle="#7D7A6B";x.fillText(`${entries.length} ${entries.length===1?"pin":"pins"} · saved ${new Date().toLocaleDateString()}`,margin,169);
   entries.forEach(({stop,title},i)=>{
     const y=header+i*row;
     x.strokeStyle="#DDD8C5";x.lineWidth=2;x.beginPath();x.moveTo(margin,y);x.lineTo(width-margin,y);x.stroke();
     x.fillStyle="#F4CE3E";x.beginPath();x.arc(margin+25,y+49,22,0,Math.PI*2);x.fill();
-    x.fillStyle="#23241B";x.font="700 16px Arial, sans-serif";x.textAlign="center";x.fillText(String(i+1),margin+25,y+55);x.textAlign="left";
-    x.font="600 25px Georgia, serif";x.fillText(title.slice(0,55),margin+64,y+42);
+    x.fillStyle="#23241B";x.font=`600 16px ${BODY}`;x.textAlign="center";x.fillText(String(i+1),margin+25,y+55);x.textAlign="left";
+    x.font=`560 25px ${DISPLAY}`;x.fillText(fit(title,width-margin*2-64),margin+64,y+42);
     x.fillStyle="#23241B";x.font="500 20px ui-monospace, SFMono-Regular, Menlo, monospace";x.fillText(fmtDec(stop),margin+64,y+72);
-    if(stop.addr){x.fillStyle="#7D7A6B";x.font="400 17px Arial, sans-serif";x.fillText(stop.addr.slice(0,82),margin+64,y+98);}
+    if(stop.addr){x.fillStyle="#7D7A6B";x.font=`400 17px ${BODY}`;x.fillText(fit(stop.addr,width-margin*2-64),margin+64,y+98);}
   });
-  x.fillStyle="#7D7A6B";x.font="400 16px Arial, sans-serif";x.fillText("Saved from LemonCoords · exact coordinates stay useful without the website.",margin,height-42);
+  x.fillStyle="#7D7A6B";x.font=`400 16px ${BODY}`;x.fillText("Saved from LemonCoords · exact coordinates stay useful without the website.",margin,height-42);
   const blob=await canvasBlob(c);
   downloadBlob(blob,`${safeFilename(exportTripTitle())}.png`);
   setExportStatus("PNG saved.","good");
@@ -4989,9 +5206,18 @@ async function createPdfMapRenderer(){
     return null;
   }
 }
+/* the PDF's built-in font has no emoji or non-Latin letters; leaving them in
+   prints garbage, so they come out cleanly instead */
+function pdfSafe(text, fallback=""){
+  return String(text || "").normalize("NFC")
+    .replace(/[^\x20-\x7e\xa0-\xff\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u20ac]/g,"")
+    .replace(/\s{2,}/g," ").trim() || fallback;
+}
 function pdfRgb(hex){const n=parseInt(hex.slice(1),16);return[(n>>16)&255,(n>>8)&255,n&255]}
 $("#exportPdf").addEventListener("click",()=>runExport(async()=>{
-  const JsPDF=window.jspdf?.jsPDF; if(!JsPDF) throw new Error("PDF tools didn't load. Reopen LemonCoords online once, then try again.");
+  if(!window.jspdf){ setExportStatus("Getting the PDF tools…"); await loadLib("jspdf").catch(()=>{}); }
+  await loadMaplibre().catch(()=>{});
+  const JsPDF=window.jspdf?.jsPDF; if(!JsPDF) throw new Error("The PDF tools didn't load. Check your signal and try again.");
   const entries=exportEntries(); const doc=new JsPDF({unit:"mm",format:"letter",orientation:"portrait",compress:true});
   const ink=pdfRgb("#23241B"),muted=pdfRgb("#7D7A6B"),zest=pdfRgb("#F4CE3E"),leaf=pdfRgb("#628C45"),paper=pdfRgb("#FFFDF4"),hair=pdfRgb("#DDD8C5");
   const renderer=await createPdfMapRenderer();
@@ -5001,15 +5227,18 @@ $("#exportPdf").addEventListener("click",()=>runExport(async()=>{
       doc.setFillColor(...paper);doc.rect(0,0,216,279,"F");
       doc.setFillColor(...zest);doc.setDrawColor(...ink);doc.setLineWidth(.7);doc.circle(19,17,4.5,"FD");doc.setFillColor(...leaf);doc.ellipse(23,12.5,2.7,1.3,"F");
       doc.setTextColor(...ink);doc.setFont("helvetica","bold");doc.setFontSize(13);doc.text("LEMONCOORDS.",27,19);
-      doc.setTextColor(...muted);doc.setFont("helvetica","normal");doc.setFontSize(8);doc.text(exportTripTitle(),198,18,{align:"right",maxWidth:88});
-      doc.setTextColor(...ink);doc.setFont("helvetica","bold");doc.setFontSize(18);doc.text(title,18,33,{maxWidth:180});
-      doc.setTextColor(...muted);doc.setFont("helvetica","normal");doc.setFontSize(8.5);doc.text(`Pin ${i+1} of ${entries.length}`,18,39);
+      doc.setTextColor(...muted);doc.setFont("helvetica","normal");doc.setFontSize(8);
+      if(entries.length>1) doc.text(doc.splitTextToSize(pdfSafe(exportTripTitle(),"LemonCoords Trip"),88)[0],198,18,{align:"right"});
+      doc.setTextColor(...ink);doc.setFont("helvetica","bold");doc.setFontSize(18);
+      const heading=doc.splitTextToSize(pdfSafe(title,`Pin ${i+1}`),180).slice(0,3),drop=(heading.length-1)*7.4;
+      doc.text(heading,18,33);
+      doc.setTextColor(...muted);doc.setFont("helvetica","normal");doc.setFontSize(8.5);doc.text(`Pin ${i+1} of ${entries.length}`,18,39.5+drop);
       setExportStatus(`Building PDF · map ${i+1} of ${entries.length}`);
       let mapImg=null;try{mapImg=await renderer?.snapshot(stop)}catch{}
-      if(mapImg){doc.addImage(mapImg,"JPEG",18,45,180,69,undefined,"FAST");}
-      else{doc.setFillColor(240,236,218);doc.rect(18,45,180,69,"F");doc.setTextColor(...muted);doc.setFontSize(10);doc.text("Map preview unavailable right now.",108,80,{align:"center"});}
-      let y=123;
-      if(stop.addr){doc.setTextColor(...muted);doc.setFontSize(8);doc.text("APPROXIMATE ADDRESS",18,y);y+=5;doc.setTextColor(...ink);doc.setFontSize(10);doc.text(stop.addr,18,y,{maxWidth:180});y+=12;}
+      if(mapImg){doc.addImage(mapImg,"JPEG",18,45+drop,180,69,undefined,"FAST");}
+      else{doc.setFillColor(240,236,218);doc.rect(18,45+drop,180,69,"F");doc.setTextColor(...muted);doc.setFontSize(10);doc.text("Map preview unavailable right now.",108,80+drop,{align:"center"});}
+      let y=123+drop;
+      if(stop.addr){doc.setTextColor(...muted);doc.setFontSize(8);doc.text("APPROXIMATE ADDRESS",18,y);y+=5;doc.setTextColor(...ink);doc.setFontSize(10);doc.text(pdfSafe(stop.addr),18,y,{maxWidth:180});y+=12;}
       const rows=[["DECIMAL",fmtDec(stop)],["DEGREES (DMS)",fmtDMS(stop)],["PLUS CODE",fmtPlus(stop)]];
       rows.forEach(([label,value])=>{
         doc.setDrawColor(...hair);doc.setLineWidth(.25);doc.line(18,y,198,y);y+=6;
@@ -5033,9 +5262,8 @@ async function importLemonFile(file){
     return {lat,lon,ts:Number(s.ts)||Date.now(),acc:Number(s.acc)||0,note:String(s.note||"").slice(0,120),icon:Math.max(0,Math.min(41,Number(s.icon)||0)),off:!!s.off,addr:String(s.addr||"").slice(0,240)};
   });
   if(!list.length) throw new Error("That .lemon file has no pins.");
-  clearSharedTripContext(); isRecipient=false; ordered=raw.trip.ordered!==false;
-  openPin(list,{push:false,defaultBaseMap:normalizedBaseMap(raw.trip.defaultBaseMap)});
-  history.replaceState({view:"pin"},"",`${location.pathname}#${tripHash()}`);
+  leaveTrip(); startFresh(); ordered=raw.trip.ordered!==false;
+  openPin(list,{defaultBaseMap:normalizedBaseMap(raw.trip.defaultBaseMap)});
   flash(`imported ${list.length} ${list.length===1?"pin":"pins"}`);
 }
 $("#importLemonBtn").addEventListener("click",()=>$("#importLemonFile").click());
@@ -5060,7 +5288,7 @@ $("#farBtn").addEventListener("click", async ()=>{
       { color: "#DDB32A", weight: 2, dashArray: "6 8", opacity: .8 }).addTo(map);
     map.fitBounds(L.latLngBounds([me.lat, me.lon], [pin.lat, pin.lon]).pad(0.25));
   }catch(err){
-    ans.classList.remove("hidden");
+    ans.classList.toggle("hidden", !locateErrorMsg(err));
     ans.classList.add("softerr");
     ans.textContent = locateErrorMsg(err);
   }
@@ -5077,7 +5305,7 @@ $("#hereBtn").addEventListener("click", async ()=>{
   frontError("");
   try{
     const p = await squeezeLocate();
-    if(pickMode) addStop(p); else openPin(p);
+    if(pickMode) addStop(p); else openFreshPin(p);
   }catch(err){
     frontError(locateErrorMsg(err));
   }
@@ -5086,228 +5314,673 @@ $("#hereBtn").addEventListener("click", async ()=>{
 $("#quickBtn").addEventListener("click", async ()=>{
   frontError("");
   try{
-    pin = await squeezeLocate();
+    const p = await squeezeLocate();
+    /* a fresh, single pin. never whatever trip was open before */
+    startFresh();
+    tripDefaultBaseMap = null;
+    setStops([p], 0);
+    rememberLast();
+    paintResume();
     openSheet("quick");
   }catch(err){
     frontError(locateErrorMsg(err));
   }
 });
 
-/* search + paste */
-/* ---------- live search ----------
-   Types straight into results. Debounced so a fast typist fires one request,
-   aborted so a slow response can't overwrite a newer one, cached so backspacing
-   is instant. */
-const searchCache = new Map();
-let searchTimer = null, searchAbort = null, activeIdx = -1, currentHits = [];
+/* ---------- search ----------
+   One engine behind all three search boxes: the front page, the pin drawer and
+   the stop editor. What it does, in order:
+     1. coordinates, Plus Codes and pasted links are answered on the spot
+     2. everything else waits for a pause in typing, then asks Photon once
+     3. words like "coffee" or "campground" list the nearest real ones
+     4. results that match what was typed always beat results that are merely close
+   Enter waits for the right answer instead of grabbing whatever was on screen. */
+const SEARCH_WAIT = 300;
+const RECENT_KEY = "lemoncoords.recent.v1";
+const NEAR_KEY = "lemoncoords.near.v1";
 
-function clearResults(){
-  $("#results").innerHTML = "";
-  currentHits = []; activeIdx = -1;
-  $("#searchDeepBtn")?.classList.add("hidden");
+/* Where to lean. Best first: the pin being worked on, then a real location (only
+   if they already allowed it, never a prompt), then the rough area Cloudflare
+   sees, then wherever they last were. A time zone is only a hint: most Windows
+   PCs in the eastern U.S. just say "New York". */
+let nearMe = null;
+let nearJob = null;
+const NEAR_RANK = { last:1, ip:2, gps:3 };
+function setNear(n){
+  if(!n || !isFinite(n.lat) || !isFinite(n.lon)) return;
+  if(nearMe && NEAR_RANK[nearMe.src] > NEAR_RANK[n.src]) return;
+  nearMe = n;
+  if(n.cc) biasCC = n.cc;
+  if(n.src !== "last") store.set(NEAR_KEY, JSON.stringify({ lat:+n.lat.toFixed(2), lon:+n.lon.toFixed(2), cc:biasCC }));
+}
+function learnNear(){
+  if(nearJob) return nearJob;
+  try{ const last = JSON.parse(store.get(NEAR_KEY) || "null"); if(last) setNear({ ...last, src:"last" }); }catch{}
+  const gps = (async()=>{
+    const perm = await navigator.permissions?.query({ name:"geolocation" });
+    if(perm?.state !== "granted") return;
+    const pos = await new Promise((res, rej)=> navigator.geolocation.getCurrentPosition(res, rej,
+      { enableHighAccuracy:false, maximumAge:15 * 60 * 1000, timeout:6000 }));
+    setNear({ lat:pos.coords.latitude, lon:pos.coords.longitude, cc:biasCC, src:"gps" });
+  })().catch(()=>{});
+  const ip = (async()=>{
+    if(!SHORTENER) return;
+    const j = await fetchJsonTimed(`${SHORTENER}/api/near`, 3000);
+    setNear({ lat:Number(j.lat ?? NaN), lon:Number(j.lon ?? NaN), cc:String(j.country || "").toLowerCase() || biasCC, src:"ip" });
+  })().catch(()=>{});
+  nearJob = Promise.all([gps, ip]);
+  return nearJob;
 }
 
-function renderResults(hits){
-  const box = $("#results");
-  box.innerHTML = "";
-  currentHits = hits; activeIdx = -1;
-  const deep = $("#searchDeepBtn");
-  if(deep){
-    const q = $("#searchBox")?.value.trim() || "";
-    deep.classList.toggle("hidden", q.length < 3 || !!parsePasted(q));
-    deep.textContent = "search more places";
-    deep.disabled = false;
+/* ---- matching ---- */
+const SAME_WORD = {
+  street:"st", saint:"st", avenue:"ave", av:"ave", road:"rd", drive:"dr", boulevard:"blvd",
+  highway:"hwy", lane:"ln", court:"ct", place:"pl", parkway:"pkwy", mount:"mt", mountain:"mt",
+  mtn:"mt", fort:"ft", north:"n", south:"s", east:"e", west:"w", center:"ctr", centre:"ctr",
+  route:"rt", rte:"rt", township:"twp"
+};
+const FILLER = new Set(["the","near","me","in","at","of","a","to","by","nearby","closest","nearest"]);
+const STREET_WORD = new Set(["st","ave","rd","dr","blvd","hwy","ln","ct","pl","pkwy","way","trl","ter","cir","rt"]);
+function plainWords(text){
+  return String(text || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/['\u2019.]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(w => SAME_WORD[w] || w);
+}
+function queryWords(q){
+  const all = plainWords(q), kept = all.filter(w => !FILLER.has(w));
+  return kept.length ? kept : all;
+}
+function editsWithin(a, b, max){
+  if(Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length:b.length + 1 }, (_, i) => i);
+  for(let i = 1; i <= a.length; i++){
+    const row = [i]; let low = i;
+    for(let j = 1; j <= b.length; j++){
+      row[j] = Math.min(prev[j] + 1, row[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+      if(row[j] < low) low = row[j];
+    }
+    if(low > max) return false;
+    prev = row;
   }
-  hits.forEach((h, i)=>{
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    b.dataset.i = i;
+  return prev[b.length] <= max;
+}
+function wordFit(typed, word){
+  if(typed === word) return 1;
+  if(word.startsWith(typed)) return .94;
+  if(/^\d/.test(typed)) return 0;
+  if(typed.length >= 4 && editsWithin(typed, word, typed.length >= 8 ? 2 : 1)) return .78;
+  if(typed.length >= 5 && word.length > typed.length && editsWithin(typed, word.slice(0, typed.length), 1)) return .7;
+  return 0;
+}
+function coverage(typed, words){
+  if(!typed.length) return 0;
+  return typed.reduce((sum, t) => sum + words.reduce((best, w) => Math.max(best, wordFit(t, w)), 0), 0) / typed.length;
+}
+function hitWords(h){
+  return plainWords([h.name, h.address, h.city, h.state, ABBR[h.state], h.postcode, h.country, h.kind].filter(Boolean).join(" "));
+}
+const PLACE_PULL = { city:22, town:17, state:18, country:18, county:8, village:11, suburb:8, neighbourhood:4, hamlet:5, island:10 };
 
-    const top = document.createElement("span");
-    top.className = "rname";
-    top.textContent = h.name;
-
-    const kind = document.createElement("span");
-    kind.className = "rkind" + (h.approx ? " approx" : "");
-    kind.textContent = h.approx ? "street" : (h.source === "census" ? "exact address" : h.kind);
-
-    const sub = document.createElement("span");
-    sub.className = "cc";
-    sub.textContent = h.ctx || "";
-
-    b.append(top, kind, sub);
-    b.addEventListener("click", ()=> choose(i));
-    li.appendChild(b);
-    box.appendChild(li);
+/* Lower is better. A wrong name costs far more than a long drive. */
+function scoreHit(h, q, near){
+  if(h.nearby){ h.fit = 1; h.strong = false; h.score = -60 + Math.log10(1 + haversine(near, h) / 1000) * 12; return h; }
+  const typed = queryWords(q), name = plainWords(h.name);
+  const all = coverage(typed, hitWords(h)), inName = coverage(typed, name);
+  h.fit = all;
+  let s = (1 - all) * 95 + (1 - inName) * 20;
+  const flat = name.join(" "), want = typed.join(" ");
+  const exact = flat === want || (flat.split(" ").filter(w => !FILLER.has(w)).join(" ") === want);
+  /* two places with the same name: only distance matters */
+  s += Math.min(h.rank || 0, 12) * (exact && near && !near.rough && !PLACE_PULL[h.kind] ? .05 : .9);
+  if(exact) s -= 14;
+  else if(flat.startsWith(want)) s -= 6;
+  /* past a day's drive, far is far: Paris, France shouldn't lose to Paris, Texas */
+  if(near) s += Math.log10(1 + Math.min(800, haversine(near, h) / 1000)) * (near.rough ? 3 : 12);
+  if(exact && PLACE_PULL[h.kind]) s -= PLACE_PULL[h.kind];
+  const num = leadingNumber(q);
+  if(num){
+    if(h.housenumber === num) s -= 40;
+    else if(h.housenumber) s += 25;
+    if(h.source === "census") s -= 6;
+  }else if(h.isStreet && !typed.some(w => STREET_WORD.has(w))) s += 14;
+  h.score = s;
+  h.strong = exact || (all > .9 && inName > .9);
+  return h;
+}
+function rankHits(list, q, near){
+  const scored = list.map(h => scoreHit({ ...h }, q, near)).sort((a, b) => a.score - b.score);
+  const good = scored.some(h => h.fit > .85);
+  const seen = [];
+  return scored.filter(h =>{
+    if(h.fit < .3 && scored.length > 1) return false;
+    if(good && h.fit < .5) return false;
+    const key = plainWords(h.name).join(" ");
+    const twin = seen.some(o => o.key === key &&
+      ((h.isStreet && o.isStreet && h.city === o.city) || haversine(o, h) < 250));
+    if(twin) return false;
+    seen.push({ key, lat:h.lat, lon:h.lon, isStreet:h.isStreet, city:h.city });
+    return true;
   });
 }
 
-function choose(i){
-  const h = currentHits[i];
-  if(!h) return;
-  if(h.cc) biasCC = h.cc;
-  const exactAddr = h.housenumber ? [h.name, h.ctx].filter(Boolean).join(", ") : "";
-  const p = { lat: h.lat, lon: h.lon, ts: Date.now(), acc: 0, note: "", addr: exactAddr || null };
-  if(pickMode) addStop(p); else openPin(p);
+/* the grey line under the name, the way a local would write it */
+function hitContext(h){
+  const st = ABBR[h.state] || h.state || "";
+  const bits = [];
+  if(h.address && h.address !== h.name) bits.push(h.address);
+  if(h.city && h.city !== h.name) bits.push(h.city);
+  const tail = h.housenumber && h.address === h.name ? [st, h.postcode].filter(Boolean).join(" ") : st;
+  if(tail) bits.push(tail);
+  if(h.country && (!biasCC || h.cc !== biasCC)) bits.push(SHORT_COUNTRY[h.country] || h.country);
+  return bits.join(", ");
+}
+function makeHit(o){
+  const h = { rank:0, housenumber:"", kind:"place", cc:"", city:"", state:"", postcode:"", country:"", address:"", ...o };
+  h.ctx = o.ctx ?? hitContext(h);
+  return h;
 }
 
-function highlight(next){
-  const btns = [...$("#results").querySelectorAll("button")];
-  if(!btns.length) return;
-  if(activeIdx >= 0) btns[activeIdx].classList.remove("on");
-  activeIdx = (next + btns.length) % btns.length;
-  btns[activeIdx].classList.add("on");
-  btns[activeIdx].scrollIntoView({ block:"nearest" });
+/* ---- the sources ---- */
+async function fromPhoton(q, near, signal, { local = false, limit = 15 } = {}){
+  let lean = "";
+  if(near){
+    lean = `&lat=${near.lat.toFixed(3)}&lon=${near.lon.toFixed(3)}&zoom=${near.rough ? 5 : 10}`;
+    if(local && !near.rough){
+      const d = .9;
+      lean += `&bbox=${(near.lon-d).toFixed(2)},${(near.lat-d).toFixed(2)},${(near.lon+d).toFixed(2)},${(near.lat+d).toFixed(2)}`;
+    }
+  }
+  const r = await fetch(`${PHOTON}/?q=${encodeURIComponent(q)}&limit=${limit}${lean}`, { signal });
+  if(!r.ok) throw new Error("photon");
+  const j = await r.json(), num = leadingNumber(q);
+  return (j.features || []).map((f, i) =>{
+    const p = f.properties || {}, c = f.geometry?.coordinates || [];
+    const address = [p.housenumber, p.street].filter(Boolean).join(" ");
+    /* A real place keeps its real name, house number or not. The address only
+       leads when an address is what they typed. */
+    const typedAddress = num && p.housenumber === num;
+    const name = (!typedAddress && p.name) || (p.housenumber ? address : "") || p.name || p.street || p.city || p.state || p.country || "Unnamed";
+    const isStreet = p.osm_key === "highway" && p.osm_value !== "trailhead" && p.osm_value !== "bus_stop" || p.type === "street";
+    return makeHit({
+      lat:c[1], lon:c[0], name, rank:i, source:"photon", address, isStreet,
+      housenumber:p.housenumber || "", kind:isStreet ? "street" : prettyKind(p), osm:p.osm_value || "",
+      isPlace:!!p.name && name === p.name && !isStreet,
+      city:p.city || p.district || p.locality || p.county || "", state:p.state || "",
+      postcode:p.postcode || "", country:p.country || "", cc:(p.countrycode || "").toLowerCase()
+    });
+  }).filter(x => isFinite(x.lat) && isFinite(x.lon));
 }
 
-/* a typed coordinate, code, or link is an answer on its own — offer it first */
-function coordShortcut(q){
-  const p = parsePasted(q);
-  if(!p) return false;
-  renderResults([{
-    lat: p.lat, lon: p.lon,
-    name: p.lat.toFixed(5) + ", " + p.lon.toFixed(5),
-    ctx: "go straight to this point",
-    kind: "coordinates"
-  }]);
-  return true;
+/* OSM's U.S. house numbers are patchy; the Census has every street range. Free,
+   keyless, and JSONP because CORS there is unreliable. */
+function jsonp(url, ms = 5000){
+  return new Promise((res, rej)=>{
+    const cb = "__lc" + Math.random().toString(36).slice(2);
+    const s = document.createElement("script");
+    const timer = setTimeout(()=>{ cleanup(); rej(new Error("timeout")); }, ms);
+    function cleanup(){ clearTimeout(timer); delete window[cb]; s.remove(); }
+    window[cb] = d =>{ cleanup(); res(d); };
+    s.onerror = ()=>{ cleanup(); rej(new Error("jsonp")); };
+    s.src = url + (url.includes("?") ? "&" : "?") + "callback=" + cb;
+    document.head.appendChild(s);
+  });
 }
-
+async function fromCensus(q){
+  const j = await jsonp("https://geocoding.geo.census.gov/geocoder/locations/onelineaddress" +
+    "?benchmark=Public_AR_Current&format=jsonp&address=" + encodeURIComponent(q));
+  return (j?.result?.addressMatches || []).slice(0, 4).map((m, i) =>{
+    /* matchedAddress is the address asked for. addressComponents.fromAddress is
+       only where the block's number range begins — using it renames 23164 to 23028. */
+    const parts = String(m.matchedAddress || "").split(",").map(x => x.trim());
+    const line = titleCase(parts[0] || "");
+    return makeHit({
+      lat:+m.coordinates?.y, lon:+m.coordinates?.x, name:line, address:line, rank:i, source:"census", kind:"address",
+      housenumber:(line.match(/^(\d+[A-Za-z]?)\b/) || [])[1] || "",
+      city:titleCase(parts[1] || ""), state:parts[2] || "", postcode:parts[3] || "", country:"United States", cc:"us"
+    });
+  }).filter(x => isFinite(x.lat) && isFinite(x.lon));
+}
+function titleCase(s){
+  return String(s).toLowerCase().replace(/\b([a-z])/g, m => m.toUpperCase());
+}
 function leadingNumber(q){
   return (q.match(/^\s*(\d{1,6})\b/) || [])[1] || "";
 }
-
-async function liveSearch(){
-  const q = $("#searchBox").value.trim();
-  frontError("");
-  clearTimeout(searchTimer);
-  if(searchAbort){ searchAbort.abort(); searchAbort = null; }
-
-  if(q.length < 2){ clearResults(); $("#searchBox").classList.remove("busy"); return; }
-  if(coordShortcut(q)){ $("#searchBox").classList.remove("busy"); return; }
-
-  if(/^https?:\/\//i.test(q)){
-    clearResults();
-    frontError("That link has no coordinates in it. Search the place by name instead.");
-    return;
-  }
-
-  if(searchCache.has(q)){ renderResults(searchCache.get(q)); return; }
-
-  $("#searchBox").classList.add("busy");
-  searchTimer = setTimeout(()=> runAllSources(q), 160);
+function wantsCensus(q){
+  const letters = q.replace(/^\s*\d{1,6}\s*/, "").replace(/[^A-Za-z]/g, "").length;
+  return !!leadingNumber(q) && letters >= 4 && (biasCC === "us" || STATE_TOKEN.test(q) || /\b\d{5}(?:-\d{4})?\b/.test(q));
 }
 
-function runAllSources(q){
-  const ac = new AbortController();
-  searchAbort = ac;
-  const near = biasPoint();
-  const num = leadingNumber(q);
-  const live = ()=> searchAbort === ac && !ac.signal.aborted;
-
-  let pool = [];
-  let pending = 0;
-
-  const paint = ()=>{
-    if(!live()) return;
-    const ranked = rankHits(dedupe(pool), q, near).slice(0, 7);
-    renderResults(ranked);
-    return ranked;
-  };
-
-  const add = list =>{ if(list && list.length){ pool = pool.concat(list); paint(); } };
-
-  const track = pr =>{
-    pending++;
-    return pr.then(add).catch(()=>{}).finally(()=>{
-      if(--pending === 0) finish();
+/* Nominatim's rules forbid search-as-you-type, so it only ever runs when
+   someone presses Enter or taps for more. */
+async function fromNominatim(q, near, signal){
+  let box = "";
+  if(near && !near.rough){
+    const d = 1.6;
+    box = `&viewbox=${(near.lon-d).toFixed(2)},${(near.lat+d).toFixed(2)},${(near.lon+d).toFixed(2)},${(near.lat-d).toFixed(2)}&bounded=0`;
+  }
+  const j = await queuedNominatimJson(`${NOM}/search?format=jsonv2&limit=12&addressdetails=1${box}&q=${encodeURIComponent(q)}`, 6000);
+  if(signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  return j.map((n, i) =>{
+    const a = n.address || {}, address = [a.house_number, a.road].filter(Boolean).join(" ");
+    const isStreet = n.category === "highway" && !["trailhead","bus_stop"].includes(n.type);
+    const city = a.city || a.town || a.village || a.hamlet || a.suburb || a.county || "";
+    const name = n.name || address || city || String(n.display_name || "").split(",")[0];
+    return makeHit({
+      lat:parseFloat(n.lat), lon:parseFloat(n.lon), name, rank:i, source:"nominatim", address, isStreet,
+      housenumber:a.house_number || "", osm:n.type || "", isPlace:!!n.name && !isStreet,
+      kind:isStreet ? "street" : (!n.name && a.house_number ? "address" : String(["city","town","village"].includes(n.addresstype) ? n.addresstype : n.type || "place").replace(/_/g, " ")),
+      city, state:a.state || "", postcode:a.postcode || "", country:a.country || "", cc:(a.country_code || "").toLowerCase()
     });
-  };
+  }).filter(x => isFinite(x.lat) && isFinite(x.lon));
+}
 
-  async function finish(){
+/* Raw OpenStreetMap: named places the geocoders missed, and "nearest coffee". */
+async function overpass(filter, near, km, signal, limit){
+  const at = `${Math.round(km * 1000)},${near.lat.toFixed(4)},${near.lon.toFixed(4)}`;
+  const parts = [].concat(filter).map(f => `nwr(around:${at})${f};`).join("");
+  const r = await fetch(OVERPASS, {
+    method:"POST", signal,
+    headers:{ "Content-Type":"application/x-www-form-urlencoded;charset=UTF-8" },
+    body:"data=" + encodeURIComponent(`[out:json][timeout:9];(${parts});out center tags ${limit};`)
+  });
+  if(!r.ok) throw new Error("overpass");
+  return ((await r.json()).elements || []).map((e, i) =>{
+    const t = e.tags || {}, c = e.center || e;
+    const osm = t.amenity || t.tourism || t.leisure || t.shop || t.natural || t.highway || t.place || "place";
+    const address = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
+    return makeHit({
+      lat:Number(c.lat), lon:Number(c.lon), name:t.name || t.brand || t.operator || "", rank:Math.min(i, 12), source:"overpass", osm,
+      kind:String(osm).replace(/_/g, " "), address, housenumber:t["addr:housenumber"] || "", isPlace:true,
+      city:t["addr:city"] || t["addr:town"] || t["addr:village"] || "", state:t["addr:state"] || "", cc:biasCC || ""
+    });
+  }).filter(x => isFinite(x.lat) && isFinite(x.lon));
+}
+async function fromOverpass(q, near, signal){
+  if(!near || near.rough || leadingNumber(q)) return [];
+  const raw = String(q || "").split(",")[0].trim();
+  if(raw.length < 4 || raw.length > 70) return [];
+  const safe = raw.replace(/[\\.^$|?*+()[\]{}]/g, "\\$&").replace(/"/g, '\\"');
+  return (await overpass(`["name"~"${safe}",i]`, near, 65, signal, 35)).filter(h => h.name);
+}
+const CATEGORIES = [
+  [/^(coffee|cafes?|coffee shops?)$/, "coffee", ['["amenity"="cafe"]'], 14],
+  [/^(gas|gas stations?|fuel)$/, "gas", ['["amenity"="fuel"]'], 14],
+  [/^(food|restaurants?|places? to eat|lunch|dinner)$/, "food", ['["amenity"~"^(restaurant|fast_food)$"]'], 6],
+  [/^(pizza|pizzas?|pizza places?)$/, "pizza", ['["amenity"~"^(restaurant|fast_food)$"]["cuisine"~"pizza"]'], 14],
+  [/^(beer|bars?|pubs?|brewery|breweries|drinks)$/, "drinks", ['["amenity"~"^(bar|pub|biergarten)$"]', '["craft"="brewery"]'], 14],
+  [/^(ice cream|ice cream shops?)$/, "ice cream", ['["amenity"="ice_cream"]', '["shop"="ice_cream"]'], 20],
+  [/^(groceries|grocery|grocery stores?|supermarkets?)$/, "groceries", ['["shop"="supermarket"]'], 16],
+  [/^(hotels?|motels?|places? to stay)$/, "hotels", ['["tourism"~"^(hotel|motel)$"]'], 25],
+  [/^(campgrounds?|camping|campsites?|camp sites?)$/, "campgrounds", ['["tourism"="camp_site"]'], 70],
+  [/^(parks?)$/, "parks", ['["leisure"="park"]["name"]'], 9],
+  [/^(beach|beaches)$/, "beaches", ['["natural"="beach"]'], 60],
+  [/^(trailheads?|trails?|hiking|hiking trails?)$/, "trailheads", ['["highway"="trailhead"]', '["information"="trailhead"]'], 60],
+  [/^(boat launch(es)?|boat ramps?|boat landings?)$/, "boat launches", ['["leisure"="slipway"]'], 45],
+  [/^(bathrooms?|restrooms?|toilets?|porta johns?)$/, "bathrooms", ['["amenity"="toilets"]'], 14],
+  [/^(parking|parking lots?|parking garages?)$/, "parking", ['["amenity"="parking"]["access"!~"private|customers|no"]'], 2],
+  [/^(hospitals?|emergency rooms?|er)$/, "hospitals", ['["amenity"="hospital"]'], 40],
+  [/^(pharmacy|pharmacies|drug ?stores?)$/, "pharmacies", ['["amenity"="pharmacy"]'], 16],
+  [/^(atms?)$/, "ATMs", ['["amenity"="atm"]', '["amenity"="bank"]["atm"="yes"]'], 12],
+  [/^(ev charging|ev chargers?|charging stations?|chargers?)$/, "chargers", ['["amenity"="charging_station"]'], 25]
+];
+function categoryOf(q){
+  const t = q.toLowerCase().replace(/\b(near me|nearby|near here|closest|nearest)\b/g, " ").replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+  const c = CATEGORIES.find(([re]) => re.test(t));
+  return c ? { label:c[1], filter:c[2], km:c[3] } : null;
+}
+async function fromCategory(cat, near, signal){
+  const found = await overpass(cat.filter, near, cat.km, signal, 300);
+  return found.map(h => makeHit({ ...h, ctx:undefined, nearby:true, name:h.name || titleCase(h.kind) }))
+    .sort((a, b) => haversine(near, a) - haversine(near, b)).slice(0, 20);
+}
+
+/* ---- pasted links that are ours ---- */
+function parseShared(text){
+  text = String(text || "").trim();
+  const go = text.match(/^(?:https?:\/\/)?go\.lemoncoords\.com\/([a-z0-9-]+)\/?$/i);
+  if(go) return { kind:"go", url:`${SHORTENER}/${go[1].toLowerCase()}`, name:`go.lemoncoords.com/${go[1].toLowerCase()}` };
+  const m = text.match(/#([TP][A-Za-z0-9\-_]{4,})/);
+  if(!m) return null;
+  if(m[1][0] === "P") return { kind:"private", hash:m[1] };
+  const trip = decodeTrip(m[1]);
+  return trip ? { kind:"trip", trip } : null;
+}
+
+/* ---- rows ---- */
+const KIND_ICON = {
+  food:["restaurant","fast_food","food_court","deli"], coffee:["cafe","bakery"], beer:["bar","pub","biergarten","brewery","nightclub"],
+  icecream:["ice_cream"], cart:["supermarket","convenience","greengrocer"], gas:["fuel","charging_station"],
+  bed:["hotel","motel","guest_house","hostel","apartment"], tent:["camp_site","caravan_site","camp_pitch"], parking:["parking"],
+  plane:["aerodrome","terminal"], train:["station","halt"], bus:["bus_station","bus_stop"],
+  tree:["park","nature_reserve","garden","forest","wood","protected_area"], mountain:["peak","ridge","mountain_range"],
+  wave:["beach","water","lake","bay","reservoir","river"], hike:["trailhead","path","footway","track"],
+  ball:["stadium","sports_centre","pitch","sports_hall"], gym:["fitness_centre"], cross:["hospital","clinic","pharmacy","doctors"],
+  bank:["bank","atm","townhall","courthouse","museum","university","college","school","library"], anchor:["marina","slipway","boatyard"],
+  police:["police"], music:["theatre","music_venue","cinema","events_venue"], camera:["attraction","viewpoint","artwork"], flag:["golf_course"]
+};
+const ICON_INDEX = {};
+function hitIconIndex(h){
+  if(!ICON_INDEX.pin && !Object.keys(ICON_INDEX).length)
+    for(const [name, list] of Object.entries(KIND_ICON)) for(const v of list) ICON_INDEX[v] = ICONS.findIndex(ic => ic.k === name);
+  if(ICON_INDEX[h.osm] > 0) return ICON_INDEX[h.osm];
+  if(h.source === "photon" && h.osm && h.isPlace && /shop|store|mall/.test(h.osm)) return ICONS.findIndex(ic => ic.k === "store");
+  if(h.housenumber && !h.isPlace) return ICONS.findIndex(ic => ic.k === "home");
+  return 0;
+}
+const CLOCK_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7.8" stroke="currentColor" stroke-width="1.8"/><path d="M12 7.8V12l3 1.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+function fmtFar(near, h){
+  if(!near || (near.src !== "gps" && near.src !== "pin" && near.src !== "map")) return "";
+  const m = haversine(near, h), mi = m / 1609.344;
+  if(m > 1.6e6) return "";
+  if(biasCC && !["us","gb","lr","mm"].includes(biasCC)) return m < 950 ? `${Math.round(m / 10) * 10} m` : `${m < 9500 ? (m/1000).toFixed(1) : Math.round(m/1000)} km`;
+  return mi < .1 ? `${Math.round(m * 3.28084 / 10) * 10} ft` : `${mi < 9.5 ? mi.toFixed(1) : Math.round(mi).toLocaleString()} mi`;
+}
+function paintName(el, name, q){
+  const typed = queryWords(q || "");
+  String(name).split(/(\s+)/).forEach(part =>{
+    const w = plainWords(part)[0];
+    if(w && typed.some(t => w.startsWith(t))){ const b = document.createElement("b"); b.textContent = part; el.append(b); }
+    else el.append(part);
+  });
+}
+function hitRow(h, i, { q, near, listId, pick }){
+  const li = document.createElement("li"), b = document.createElement("button");
+  li.setAttribute("role", "presentation");
+  b.type = "button"; b.className = "hit"; b.id = `${listId}-${i}`; b.tabIndex = -1;
+  b.setAttribute("role", "option"); b.setAttribute("aria-selected", "false");
+  const icon = document.createElement("span"); icon.className = "hiticon";
+  icon.innerHTML = h.recent ? CLOCK_ICON : h.locate ? LOCATION_ICON : iconSvg(h.iconIdx ?? hitIconIndex(h), 17);
+  const text = document.createElement("span");
+  const name = document.createElement("span"); name.className = "hitname"; paintName(name, h.name, q);
+  const sub = document.createElement("span"); sub.className = "hitsub";
+  const plainKind = ["place","address","yes","street",""].includes(h.kind || "") || h.kind === String(h.name).toLowerCase() ? "" : h.kind[0].toUpperCase() + h.kind.slice(1);
+  sub.textContent = h.approx ? `${h.ctx ? h.ctx + ". " : ""}Street only, no house number`
+    : [plainKind, h.ctx].filter(Boolean).join(" · ");
+  text.append(name); if(sub.textContent) text.append(sub);
+  const far = document.createElement("span"); far.className = "hitfar"; far.textContent = h.far ?? (h.locate ? "" : fmtFar(near, h));
+  b.append(icon, text, far);
+  /* keep the keyboard focus in the box so a tap never loses to a blur */
+  b.addEventListener("pointerdown", e =>{ if(e.pointerType === "mouse") e.preventDefault(); });
+  b.addEventListener("click", ()=> pick(h));
+  li.append(b);
+  return li;
+}
+
+/* a chosen result becomes a pin that still knows what it's called */
+function hitToPin(h){
+  const address = h.housenumber && h.address
+    ? [h.address, h.city, [ABBR[h.state] || h.state, h.postcode].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
+  return {
+    lat:Number(h.lat), lon:Number(h.lon), ts:Date.now(), acc:0,
+    note:h.note ?? (h.isPlace ? String(h.name).slice(0, 120) : ""), addr:address || null, exact:!!h.exact
+  };
+}
+function recents(){
+  try{ const r = JSON.parse(store.get(RECENT_KEY) || "[]"); return Array.isArray(r) ? r.filter(x => isFinite(x.lat) && isFinite(x.lon) && x.name) : []; }catch{ return []; }
+}
+function rememberHit(h){
+  if(h.exact || h.locate || !h.name) return;
+  const keep = { name:h.name, ctx:h.ctx, lat:h.lat, lon:h.lon, kind:h.kind, osm:h.osm, housenumber:h.housenumber,
+    address:h.address, city:h.city, state:h.state, postcode:h.postcode, isPlace:!!h.isPlace, cc:h.cc };
+  store.set(RECENT_KEY, JSON.stringify([keep, ...recents().filter(r => r.name !== h.name || haversine(r, h) > 250)].slice(0, 6)));
+}
+
+/* ---- one search box ----
+   `ui` hands over the elements; everything about behavior lives here. */
+const searchMemo = new Map();
+function makeSearch(ui){
+  let timer = 0, ac = null, pool = [], shown = [], shownFor = "", at = -1, wantEnter = false;
+
+  const say = text => { if(ui.note) ui.note.textContent = text || ""; };
+  const busy = on => ui.busy?.(on);
+  function openState(on){ ui.input.setAttribute("aria-expanded", String(!!on && shown.length > 0)); ui.open?.(!!on); }
+  function mark(i){
+    const rows = [...ui.list.querySelectorAll(".hit")];
+    rows.forEach((r, n) =>{ r.classList.toggle("on", n === i); r.setAttribute("aria-selected", String(n === i)); });
+    at = i;
+    if(rows[i]){ ui.input.setAttribute("aria-activedescendant", rows[i].id); rows[i].scrollIntoView({ block:"nearest" }); }
+    else ui.input.removeAttribute("aria-activedescendant");
+  }
+  function show(hits, { q = "", settling = false, deep = false, near = null } = {}){
+    shown = hits;
+    ui.list.innerHTML = "";
+    ui.list.classList.toggle("settling", settling);
+    hits.forEach((h, i) => ui.list.append(hitRow(h, i, { q, near, listId:ui.list.id, pick })));
+    mark(-1);
+    ui.deep?.classList.toggle("hidden", !deep);
+    if(ui.foot) ui.foot.classList.toggle("hidden", !deep);
+    openState(hits.length || (ui.note && ui.note.textContent) || deep);
+  }
+  function pick(h){
+    if(h.act){ h.act(); return; }
+    if(h.cc) biasCC = h.cc;
+    rememberHit(h);
+    stop(true);
+    ui.pick(h);
+  }
+  function stop(clear){
+    clearTimeout(timer); timer = 0;
+    if(ac){ ac.abort(); ac = null; }
+    wantEnter = false; busy(false);
+    if(clear){ pool = []; shown = []; shownFor = ""; at = -1; say(""); ui.list.innerHTML = ""; ui.deep?.classList.add("hidden"); ui.foot?.classList.add("hidden"); openState(false); }
+  }
+  function idle(){
+    stop(true);
+    const rows = ui.idle?.() || [];
+    ui.label?.classList.toggle("hidden", !rows.some(r => r.recent));
+    if(rows.length) show(rows, { near:ui.near() });
+  }
+
+  /* answered on the spot, no network */
+  function instant(q){
+    const ours = parseShared(q);
+    if(ours){
+      if(!ui.openShared){ say("That's a whole trip. Open it from the front page."); show([]); return true; }
+      say("");
+      show([ours.kind === "trip"
+        ? { name:ours.trip.stops.length > 1 ? "Open this trip" : "Open this pin", kind:"", iconIdx:0, far:"",
+            ctx:`${ours.trip.stops.length} ${ours.trip.stops.length === 1 ? "pin" : "pins"}${ours.trip.stops.some(s => s.note) ? ": " + ours.trip.stops.map(s => s.note).filter(Boolean).slice(0, 3).join(", ") : ""}`,
+            act:()=>{ stop(true); ui.openShared(ours); } }
+        : { name:ours.kind === "go" ? ours.name : "Open this private trip", kind:"", ctx:ours.kind === "go" ? "open this short link" : "you'll need its password", iconIdx:0, far:"",
+            act:()=>{ stop(true); ui.openShared(ours); } }]);
+      return true;
+    }
+    const p = parsePasted(q);
+    if(p){
+      say("");
+      show([{ lat:p.lat, lon:p.lon, name:`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, kind:"", ctx:p.note || "go straight to this point", iconIdx:0, exact:true, note:p.note || "" }], { near:ui.near() });
+      return true;
+    }
+    if(/^https?:\/\//i.test(q)){
+      say(/goo\.gl|maps\.apple\/p|a\.co/i.test(q)
+        ? "Short map links hide the coordinates. Open it, then copy the full link or the coordinates."
+        : "No coordinates in that link. Try the name of the place.");
+      show([]);
+      return true;
+    }
+    return false;
+  }
+
+  function type(){
+    const q = ui.input.value.trim();
+    ui.typed?.(q);
+    stop(false);
+    ui.label?.classList.add("hidden");
+    if(!q){ idle(); return; }
+    if(instant(q)){ shownFor = q; return; }
+    if(q.length < 2){ stop(true); return; }
+    const near = ui.near(), memo = searchMemo.get(memoKey(q, near));
+    say("");
+    if(memo){ pool = memo; settle(q, near, rankHits(memo, q, near)); return; }
+    /* while the real answer is on its way, keep only what still fits */
+    const keep = shownFor ? rankHits(pool, q, near).filter(h => h.fit > .9).slice(0, ui.limit) : [];
+    show(keep, { q, near, settling:!!keep.length });
+    shownFor = "";
+    busy(true);
+    timer = setTimeout(()=> run(q), SEARCH_WAIT);
+  }
+  function memoKey(q, near){ return q.toLowerCase() + "|" + (near ? `${near.lat.toFixed(1)},${near.lon.toFixed(1)},${near.rough ? 1 : 0}` : ""); }
+
+  async function run(q){
+    const mine = ac = new AbortController();
+    const live = ()=> ac === mine && !mine.signal.aborted;
+    await Promise.race([learnNear(), sleep(nearMe ? 0 : 700)]);
     if(!live()) return;
-    /* A house number was typed but nothing matched it. Rather than show streets
-       in the wrong state, look up the street itself near home and say so. */
-    if(num && !pool.some(h => h.housenumber === num)){
-      const streetOnly = q.replace(/^\s*\d{1,6}\s*/, "").trim();
-      if(streetOnly.length > 2){
-        try{
-          const fallback = await fromPhoton(streetOnly, near, ac.signal, true);
-          if(live() && fallback.length){
-            pool = fallback.map(h => ({
-              ...h, approx: true,
-              ctx: h.ctx ? h.ctx + " · street only — drag the pin to the house"
-                         : "street only — drag the pin to the house"
-            })).concat(pool);
-          }
-        }catch{}
+    const near = ui.near(), num = leadingNumber(q), cat = categoryOf(q);
+    let found = [], down = false;
+    const take = list =>{ found = found.concat(list || []); };
+
+    const plus = q.toUpperCase().match(/^([23456789CFGHJMPQRVWX]{4,6}\+[23456789CFGHJMPQRVWX]{2,3})[\s,]+(\S.*)$/);
+    if(plus){
+      try{
+        const town = (await fromPhoton(plus[2], near, mine.signal, { limit:3 }))[0];
+        const at = town && parsePlusCode(plus[1], town);
+        if(live() && at){ pool = []; shownFor = q; busy(false); show([{ ...at, name:q.toUpperCase().split(/[\s,]/)[0], ctx:hitContext({ ...town, address:"" }) || town.name, kind:"", iconIdx:0, exact:true, note:"" }], { q, near }); }
+        if(at) return;
+      }catch{}
+      if(!live()) return;
+    }
+
+    const catJob = cat && near && !near.rough ? fromCategory(cat, near, mine.signal).catch(()=> null) : null;
+    await Promise.allSettled([
+      fromPhoton(q, near, mine.signal).then(take, e =>{ if(e?.name !== "AbortError") down = true; }),
+      wantsCensus(q) ? Promise.race([fromCensus(q).then(take, ()=>{}), sleep(2600)]) : null
+    ]);
+    if(!live()) return;
+    if(catJob){
+      if(found.length) show(rankHits(found, q, near).slice(0, 3), { q, near, settling:true });
+      say(`Finding ${cat.label} near ${near.src === "pin" ? "this pin" : near.src === "map" ? "the map" : "you"}…`);
+      openState(true);
+      const around = await catJob;
+      if(!live()) return;
+      say("");
+      if(around?.length) found = around.concat(found);
+    }
+    /* number typed but not on file: offer the street itself, and say so */
+    if(num && !down && !found.some(h => h.housenumber === num)){
+      const street = q.replace(/^\s*\d{1,6}\s*/, "").trim();
+      if(street.length > 2){
+        try{ take((await fromPhoton(street, near, mine.signal, { local:true, limit:5 })).filter(h => h.isStreet).map(h => ({ ...h, approx:true, rank:h.rank + 2 }))); }catch{}
+        if(!live()) return;
       }
     }
-    if(!live()) return;
-    const ranked = paint() || [];
-    searchCache.set(q, ranked);
-    if(searchCache.size > 40) searchCache.delete(searchCache.keys().next().value);
-    if(!ranked.length) frontError("Nothing found. Try adding the city, or just the street.");
-    searchAbort = null;
-    $("#searchBox").classList.remove("busy");
+    pool = found;
+    if(!down){
+      searchMemo.set(memoKey(q, near), found);
+      if(searchMemo.size > 40) searchMemo.delete(searchMemo.keys().next().value);
+    }
+    ac = null;
+    settle(q, near, rankHits(found, q, near), { down, cat });
   }
 
-  /* fast, forgiving, and one pass pinned to home so local streets can't lose */
-  track(fromPhoton(q, near, ac.signal, true));
-  track(fromPhoton(q, near, ac.signal, false));
-
-  if(num){
-    /* US house numbers get an exact live second opinion from Census/TIGER.
-       Public Nominatim is deliberately NOT used for autocomplete — its public
-       usage policy forbids client-side autocomplete. The explicit "search more
-       places" action below may use it because that request is user-triggered. */
-    const enoughAddress = q.replace(/^\s*\d{1,6}\s*/, "").replace(/[^A-Za-z]/g, "").length >= 4;
-    if(enoughAddress && (biasCC === "us" || STATE_TOKEN.test(q) || /\b\d{5}(?:-\d{4})?\b/.test(q))) track(fromCensus(q));
+  function settle(q, near, hits, { down = false, cat = null, last = false } = {}){
+    busy(false);
+    shownFor = q;
+    const top = hits.slice(0, hits.some(h => h.nearby) ? 14 : ui.limit);
+    if(!top.length) say(down ? "Live search isn't answering right now." : last ? "Still nothing. Try a nearby town, or drop the pin by hand." : "Nothing by that name. Check the spelling or add the town.");
+    else say("");
+    if(cat && (!near || near.rough) && !top.some(h => h.nearby) && ui.askLocation)
+      top.unshift({ name:`Find ${cat.label} near me`, kind:"", ctx:"uses your location", locate:true, act:async()=>{ if(await ui.askLocation()) type(); } });
+    show(top, { q, near, deep:!last && q.length > 2 });
+    if(ui.deep) ui.deep.textContent = !top.length && down ? "try the backup search" : "search more places";
+    if(wantEnter){ wantEnter = false; if(top.length && top[0].strong) pick(top[0]); else if(!top.length && !last) deeper(); }
   }
+
+  async function deeper(){
+    const q = ui.input.value.trim();
+    if(q.length < 2) return;
+    stop(false);
+    const mine = ac = new AbortController(), near = ui.near();
+    if(ui.deep){ ui.deep.disabled = true; ui.deep.textContent = "looking harder…"; }
+    busy(true);
+    const got = await Promise.allSettled([fromNominatim(q, near, mine.signal), fromOverpass(q, near, mine.signal)]);
+    if(ui.deep) ui.deep.disabled = false;
+    if(ac !== mine) return;
+    ac = null;
+    pool = pool.concat(got.flatMap(r => r.status === "fulfilled" ? r.value : []));
+    settle(q, near, rankHits(pool, q, near), { last:true, down:got.every(r => r.status === "rejected") });
+  }
+
+  ui.input.addEventListener("input", type);
+  ui.input.addEventListener("focus", ()=>{ learnNear(); ui.focus?.(); if(!ui.input.value.trim()) idle(); else if(!shown.length) type(); });
+  ui.input.addEventListener("keydown", e =>{
+    if(e.isComposing) return;
+    if(e.key === "ArrowDown" || e.key === "ArrowUp"){
+      if(!shown.length) return;
+      e.preventDefault();
+      mark(at < 0 ? (e.key === "ArrowDown" ? 0 : shown.length - 1) : (at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length);
+    }else if(e.key === "Escape"){
+      if(!shown.length && !ui.input.value) return;
+      e.preventDefault();
+      if(ui.input.getAttribute("aria-expanded") === "true" && shown.length){ ui.list.innerHTML = ""; shown = []; ui.foot?.classList.add("hidden"); ui.deep?.classList.add("hidden"); openState(false); }
+      else{ ui.input.value = ""; ui.typed?.(""); stop(true); }
+    }else if(e.key === "Enter"){
+      e.preventDefault();
+      const q = ui.input.value.trim();
+      if(!q) return;
+      if(at >= 0 && shown[at]) pick(shown[at]);
+      else if(shownFor === q && shown.length) pick(shown[0]);
+      else if(shownFor === q) deeper();
+      else wantEnter = true;              /* still looking: answer for what was typed, not before */
+    }
+  });
+  ui.deep?.addEventListener("click", deeper);
+  return { reset(){ ui.input.value = ""; ui.typed?.(""); stop(true); }, close(){ stop(false); openState(false); }, idle, rerun:type };
 }
 
-async function deepSearchMain(){
-  const q = $("#searchBox")?.value.trim() || "";
-  if(q.length < 3 || parsePasted(q)) return;
-  const btn = $("#searchDeepBtn");
-  if(btn){ btn.disabled = true; btn.textContent = "searching OpenStreetMap…"; }
-  const near = biasPoint();
-  const ac = new AbortController();
-  try{
-    const settled = await Promise.allSettled([
-      fromNominatim(q, near, ac.signal, false),
-      fromOverpass(q, near, ac.signal)
-    ]);
-    const more = settled.flatMap(r=>r.status === "fulfilled" ? (r.value || []) : []);
-    const ranked = rankHits(dedupe(currentHits.concat(more)), q, near).slice(0, 14);
-    renderResults(ranked);
-    searchCache.set(q, ranked);
-    if(!ranked.length) frontError("Nothing found. Try a nearby town, category, or street name.");
-  }catch{
-    frontError("The wider place search is busy right now. The live results above still work.");
-  }finally{
-    if(btn){ btn.disabled = false; btn.textContent = "search more places"; }
-  }
+/* ---------- the front page box ---------- */
+function clearResults(){ frontSearch.reset(); }
+function leaveSearchMode(){
+  $("#front").classList.remove("searching");
+  document.body.classList.remove("searching");
 }
-$("#searchDeepBtn")?.addEventListener("click", deepSearchMain);
-
-$("#searchBox").addEventListener("input", liveSearch);
-$("#searchBox").addEventListener("paste", ()=> setTimeout(liveSearch, 40));
-$("#searchBox").addEventListener("keydown", e=>{
-  if(e.key === "ArrowDown"){ e.preventDefault(); highlight(activeIdx + 1); }
-  else if(e.key === "ArrowUp"){ e.preventDefault(); highlight(activeIdx - 1); }
-  else if(e.key === "Escape"){ clearResults(); }
-  else if(e.key === "Enter"){
-    e.preventDefault();
-    if(currentHits.length) choose(activeIdx >= 0 ? activeIdx : 0);
-    else liveSearch();
+const frontSearch = makeSearch({
+  input:$("#searchBox"), list:$("#results"), note:$("#searchNote"), deep:$("#searchDeepBtn"), foot:$("#searchFoot"), label:$("#searchLabel"), limit:7,
+  near:()=> biasPoint(),
+  open(on){ $("#searchDrop").classList.toggle("hidden", !on); },
+  busy(on){ $("#searchField").classList.toggle("busy", on); },
+  typed(q){ $("#searchClear").classList.toggle("hidden", !q); if(q) frontError(""); },
+  focus(){
+    if(!window.matchMedia("(max-width:600px)").matches) return;
+    $("#front").classList.add("searching"); document.body.classList.add("searching");
+    requestAnimationFrame(()=> window.scrollTo(0, 0));
+  },
+  idle(){
+    const list = recents().map(r => makeHit({ ...r, recent:true }));
+    const here = { name:"Right here", kind:"", ctx:"use my location", locate:true, act:()=>{ frontSearch.reset(); $("#searchBox").blur(); leaveSearchMode(); $("#hereBtn").click(); } };
+    /* on a wide screen the big button is already in view, so don't open an empty list */
+    return $("#front").classList.contains("searching") || pickMode ? [here, ...list] : list;
+  },
+  async askLocation(){
+    try{ const me = await locate({ target:200, maxWait:9000 }); setNear({ lat:me.lat, lon:me.lon, cc:biasCC, src:"gps" }); return true; }
+    catch(err){ $("#searchNote").textContent = locateErrorMsg(err); return false; }
+  },
+  openShared(o){ openSharedLink(o); },
+  pick(h){
+    $("#searchBox").blur(); leaveSearchMode();
+    const p = hitToPin(h);
+    if(pickMode) addStop(p); else openFreshPin(p);
+    if(h.approx) flash("street only. use adjust pin to move it to the house", { ms:4200 });
   }
 });
+$("#searchClear").addEventListener("click", ()=>{ frontSearch.reset(); $("#searchBox").focus(); frontSearch.idle(); });
+$("#searchCancel").addEventListener("click", ()=>{ frontSearch.reset(); $("#searchBox").blur(); leaveSearchMode(); });
+$("#searchForget").addEventListener("click", ()=>{ store.del(RECENT_KEY); frontSearch.idle(); });
+document.addEventListener("pointerdown", e =>{
+  if($("#searchDrop").classList.contains("hidden") || $("#front").classList.contains("searching")) return;
+  if(!$("#searchWrap").contains(e.target)) frontSearch.close();
+});
+function openSharedLink(o){
+  leaveSearchMode();
+  if(o.kind === "go"){ location.href = o.url; return; }
+  if(pickMode) exitPickMode();
+  if(o.kind === "private"){ location.hash = o.hash; return; }
+  startFresh();
+  ordered = o.trip.ordered;
+  openPin(o.trip.stops, { defaultBaseMap:o.trip.defaultBaseMap });
+}
 
-/* ---------- fullscreen route drawer + add point ---------- */
-let fsSearchTimer = null, fsSearchAbort = null, fsHits = [], fsActiveHit = -1;
-
+/* ---------- the pin drawer: search + add ---------- */
 function fsSetHint(text = "", kind = ""){
   const el = $("#fsRouteHint");
   if(!el) return;
@@ -5330,46 +6003,16 @@ function removeFsCandidate(){
   fsSyncAddButton();
 }
 function clearFullscreenSearch(clearInput = true){
-  clearTimeout(fsSearchTimer);
-  if(fsSearchAbort){ fsSearchAbort.abort(); fsSearchAbort = null; }
-  fsHits = []; fsActiveHit = -1;
-  if($("#fsResults")) $("#fsResults").innerHTML = "";
-  $("#fsSearchMore")?.classList.add("hidden");
-  if(clearInput && $("#fsSearchBox")) $("#fsSearchBox").value = "";
+  const kept = $("#fsSearchBox")?.value || "";
+  drawerSearch.reset();
+  if(!clearInput && $("#fsSearchBox")) $("#fsSearchBox").value = kept;
   removeFsCandidate();
   fsSetHint(canChangeTrip() ? "" : "unlock editing to add a point");
   fsSyncAddButton();
 }
-function renderFullscreenResults(hits){
-  fsHits = hits; fsActiveHit = -1;
-  const box = $("#fsResults");
-  if(!box) return;
-  box.innerHTML = "";
-  const q = $("#fsSearchBox")?.value.trim() || "";
-  $("#fsSearchMore")?.classList.toggle("hidden", q.length < 3 || !!parsePasted(q));
-  hits.forEach((h, i)=>{
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    const name = document.createElement("span");
-    name.className = "fsresultname";
-    name.textContent = h.name;
-    const ctx = document.createElement("span");
-    ctx.className = "fsresultctx";
-    ctx.textContent = h.ctx || h.kind || "";
-    b.append(name, ctx);
-    b.addEventListener("click", ()=> chooseFullscreenHit(i));
-    li.appendChild(b); box.appendChild(li);
-  });
-}
-function chooseFullscreenHit(i){
-  const h = fsHits[i];
-  if(!h) return;
+function chooseFullscreenHit(h){
   removeFsCandidate();
-  fsCandidate = {
-    lat:Number(h.lat), lon:Number(h.lon), ts:Date.now(), acc:0, note:"",
-    addr:[h.name, h.ctx].filter(Boolean).join(", ")
-  };
+  fsCandidate = hitToPin(h);
   fsCandidateMarker = L.marker([fsCandidate.lat, fsCandidate.lon], {
     icon:L.divIcon({
       className:"fscandidate", iconSize:[38,48], iconAnchor:[19,46],
@@ -5381,82 +6024,22 @@ function chooseFullscreenHit(i){
   }).addTo(map);
   $("#fsSearchBox").value = h.name;
   fsSyncAddButton();
-  $("#fsResults").innerHTML = "";
-  fsSetHint("ready to add — adjust it on the map afterward");
+  fsSetHint("ready to add. you can fine-tune it on the map after");
   map.flyTo([fsCandidate.lat, fsCandidate.lon], Math.max(map.getZoom(), 15), { duration:.5 });
 }
-async function runFullscreenSearch(q){
-  const ac = new AbortController();
-  fsSearchAbort = ac;
-  const near = biasPoint();
-  try{
-    const pasted = parsePasted(q);
-    if(pasted){
-      renderFullscreenResults([{ lat:pasted.lat, lon:pasted.lon,
-        name:`${pasted.lat.toFixed(5)}, ${pasted.lon.toFixed(5)}`,
-        ctx:"coordinates", kind:"coordinates" }]);
-      return;
-    }
-    const tasks = [
-      fromPhoton(q, near, ac.signal, true),
-      fromPhoton(q, near, ac.signal, false)
-    ];
-    const enoughAddress = q.replace(/^\s*\d{1,6}\s*/, "").replace(/[^A-Za-z]/g, "").length >= 4;
-    if(enoughAddress && (biasCC === "us" || STATE_TOKEN.test(q) || /\b\d{5}(?:-\d{4})?\b/.test(q)) && leadingNumber(q)) tasks.push(fromCensus(q));
-    const settled = await Promise.allSettled(tasks);
-    if(fsSearchAbort !== ac || ac.signal.aborted) return;
-    const pool = settled.flatMap(r => r.status === "fulfilled" ? (r.value || []) : []);
-    const ranked = rankHits(dedupe(pool), q, near).slice(0, 6);
-    renderFullscreenResults(ranked);
-    fsSetHint(ranked.length ? "pick a result, then add it" : "nothing found — try adding the city", ranked.length ? "" : "bad");
-  }finally{
-    if(fsSearchAbort === ac) fsSearchAbort = null;
-  }
-}
-function fullscreenLiveSearch(){
-  if(!canChangeTrip()){
-    fsSetHint("unlock editing to add a point", "bad");
-    return;
-  }
-  const q = $("#fsSearchBox").value.trim();
-  clearTimeout(fsSearchTimer);
-  if(fsSearchAbort){ fsSearchAbort.abort(); fsSearchAbort = null; }
-  removeFsCandidate();
-  $("#fsResults").innerHTML = "";
-  $("#fsSearchMore")?.classList.add("hidden");
-  if(q.length < 2){ fsSetHint(q ? "type one more character, or clear search to add the map center" : ""); fsSyncAddButton(); return; }
-  fsSetHint("searching…");
-  fsSearchTimer = setTimeout(()=> runFullscreenSearch(q), 170);
-}
-async function deepSearchFullscreen(){
-  const q = $("#fsSearchBox")?.value.trim() || "";
-  if(q.length < 3 || parsePasted(q)) return;
-  const btn = $("#fsSearchMore");
-  if(btn){ btn.disabled = true; btn.textContent = "searching…"; }
-  const near = biasPoint();
-  try{
-    const ac = new AbortController();
-    const settled = await Promise.allSettled([fromNominatim(q,near,ac.signal,false),fromOverpass(q,near,ac.signal)]);
-    const more = settled.flatMap(r=>r.status === "fulfilled" ? (r.value || []) : []);
-    const ranked = rankHits(dedupe(fsHits.concat(more)), q, near).slice(0, 12);
-    renderFullscreenResults(ranked);
-    fsSetHint(ranked.length ? "pick a result, then add it" : "nothing found — try adding the city", ranked.length ? "" : "bad");
-  }catch{ fsSetHint("wider place search is busy — live results still work", "bad"); }
-  finally{ if(btn){ btn.disabled = false; btn.textContent = "search more places"; } }
-}
-$("#fsSearchMore")?.addEventListener("click", deepSearchFullscreen);
-
-function fsHighlight(next){
-  const btns = [...$("#fsResults").querySelectorAll("button")];
-  if(!btns.length) return;
-  if(fsActiveHit >= 0) btns[fsActiveHit]?.classList.remove("on");
-  fsActiveHit = (next + btns.length) % btns.length;
-  btns[fsActiveHit].classList.add("on");
-  btns[fsActiveHit].scrollIntoView({ block:"nearest" });
-}
+const drawerSearch = makeSearch({
+  input:$("#fsSearchBox"), list:$("#fsResults"), note:$("#fsRouteHint"), deep:$("#fsSearchMore"), limit:6,
+  near(){
+    if(mapFullscreen && map){ const c = map.getCenter(); return { lat:c.lat, lon:c.lng, cc:biasCC, src:"map" }; }
+    return biasPoint();
+  },
+  typed(){ if(fsCandidate) removeFsCandidate(); $("#fsRouteHint").classList.remove("bad"); fsSyncAddButton(); },
+  pick:chooseFullscreenHit
+});
 function addFullscreenCandidate(){
   if(blockSharedChange()) return;
   if(stops.length >= 32){ fsSetHint("32 stops is the limit", "bad"); return; }
+  commitNote();
 
   const query = $("#fsSearchBox")?.value.trim() || "";
   if(!fsCandidate && query){
@@ -5467,29 +6050,17 @@ function addFullscreenCandidate(){
   const center = map.getCenter();
   const usedCenter = !fsCandidate;
   const p = fsCandidate || {
-    lat:center.lat, lon:center.lng, ts:Date.now(), acc:0, note:"", addr:null
+    lat:center.lat, lon:wrapLon(center.lng), ts:Date.now(), acc:0, note:"", addr:null, exact:true
   };
   removeFsCandidate();
   stops.push(p);
   active = stops.length - 1;
   pin = stops[active];
   mapSelected = active;
-  $("#fsSearchBox").value = "";
-  $("#fsResults").innerHTML = "";
-  fsSetHint(usedCenter ? "point added at map center — use adjust pin for exact placement" : "point added — use adjust pin to place it exactly");
+  drawerSearch.reset();
+  fsSetHint(usedCenter ? "point added at map center. use adjust pin to place it exactly" : "added. use adjust pin if it needs a nudge");
   refreshPin({ recenter:false });
   if(!usedCenter) focusActiveStop();
-  renderQR();
-  syncSharedDirty();
-  if(usedCenter){
-    reverseGeocode(p).then(a=>{
-      if(!a) return;
-      p.addr = a;
-      refreshPin({ recenter:false });
-      renderFullscreenRoute();
-      renderQR();
-    }).catch(()=>{});
-  }
 }
 function commitFullscreenNote(i, input){
   if(blockSharedChange()) return;
@@ -5555,7 +6126,7 @@ function paintPointDelete(){
     go.textContent = "continue";
   }else{
     title.textContent = "Last lemon check.";
-    copy.append(document.createTextNode("Delete "), name, document.createTextNode(" for real? This cannot be undone after the shared trip is updated."));
+    copy.append(document.createTextNode("Delete "), name, document.createTextNode(" for real?"));
     keep.textContent = "go back";
     go.textContent = "delete point";
   }
@@ -5585,6 +6156,8 @@ function removeStopAt(i, recenter = false){
   if(i < 0 || i >= stops.length || stops.length <= 1) return false;
   closeIconPicker();
   document.querySelectorAll(".fsrouteedit").forEach(x => x.remove());
+  commitNote();
+  const trip = stops, before = { list:stops.slice(), active, mapSelected };
   stops.splice(i, 1);
 
   if(i < active) active--;
@@ -5601,7 +6174,14 @@ function removeStopAt(i, recenter = false){
   renderFullscreenRoute();
   renderQR();
   syncSharedDirty();
-  flash("point removed");
+  flash("pin removed", { action:"undo", ms:6000, onAction(){
+    if(stops !== trip || blockSharedChange()) return;
+    stops.splice(0, stops.length, ...before.list);
+    active = before.active; mapSelected = before.mapSelected;
+    pin = stops[active];
+    refreshPin({ recenter:false });
+    if(!$("#tripSheet").classList.contains("hidden")) renderTrip();
+  } });
   return true;
 }
 
@@ -5669,6 +6249,7 @@ function renderFullscreenRoute(){
   const list = $("#fsRouteList");
   if(!list) return;
   list.innerHTML = "";
+  const routeNumbers = currentRouteNumbers();
   stops.forEach((s, i)=>{
     const li = document.createElement("li");
     li.className = "fsrouteitem" + (i === mapSelected ? " current" : "") + (editable ? "" : " viewonly");
@@ -5677,7 +6258,7 @@ function renderFullscreenRoute(){
     focus.type = "button"; focus.className = "fsroutefocus";
     const n = document.createElement("span");
     n.className = "fsrouteindex";
-    n.innerHTML = s.icon ? iconSvg(s.icon, 14) : String(i + 1);
+    n.innerHTML = s.icon ? iconSvg(s.icon, 14) : String(routeNumbers[i] ?? "\u2022");
     const text = document.createElement("span");
     const title = document.createElement("span");
     title.className = "fsroutetitle";
@@ -5743,17 +6324,6 @@ function renderFullscreenRoute(){
   if(editable && hint && /unlock editing|read-only/.test(hint.textContent)) fsSetHint("");
   fsSyncAddButton();
 }
-$("#fsSearchBox")?.addEventListener("input", fullscreenLiveSearch);
-$("#fsSearchBox")?.addEventListener("keydown", e=>{
-  if(e.key === "ArrowDown"){ e.preventDefault(); fsHighlight(fsActiveHit + 1); }
-  else if(e.key === "ArrowUp"){ e.preventDefault(); fsHighlight(fsActiveHit - 1); }
-  else if(e.key === "Escape"){ $("#fsResults").innerHTML = ""; removeFsCandidate(); }
-  else if(e.key === "Enter"){
-    e.preventDefault();
-    if(fsHits.length) chooseFullscreenHit(fsActiveHit >= 0 ? fsActiveHit : 0);
-    else fullscreenLiveSearch();
-  }
-});
 $("#fsAddPoint")?.addEventListener("click", addFullscreenCandidate);
 
 /* ---------- intro: the lemon opens ---------- */
@@ -5763,7 +6333,7 @@ $("#fsAddPoint")?.addEventListener("click", addFullscreenCandidate);
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if(reduced){ el.remove(); return; }
   /* someone opening a shared pin gets the short cut — they came for the pin */
-  const hasPin = !!unpackPin(location.hash.slice(1));
+  const hasPin = /^#[TLP]/.test(location.hash);
   const t = hasPin ? [380, 620, 1350] : [700, 1050, 1950];
   const timers = [
     setTimeout(()=> el.classList.add("cut"), t[0]),
@@ -5781,9 +6351,6 @@ $("#fsAddPoint")?.addEventListener("click", addFullscreenCandidate);
 /* ---------- trip planner point editor ---------- */
 let tripEditIndex = -1;
 let tripEditDraft = null;
-let tripEditHits = [];
-let tripEditSearchTimer = null;
-let tripEditSearchAbort = null;
 
 function tripEditCurrentText(){
   const el = $("#tripEditCurrent");
@@ -5794,52 +6361,40 @@ function tripEditCurrentText(){
 function escapeHtml(v){
   return String(v ?? "").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
-function renderTripEditHits(hits){
-  const box = $("#tripEditResults");
-  if(!box) return;
-  box.innerHTML = "";
-  tripEditHits = hits || [];
-  tripEditHits.forEach((h,i)=>{
-    const li=document.createElement("li"), b=document.createElement("button");
-    b.type="button";
-    const top=document.createElement("span"); top.className="rname"; top.textContent=h.name;
-    const kind=document.createElement("span"); kind.className="rkind"+(h.approx?" approx":""); kind.textContent=h.approx?"street":(h.source==="census"?"exact address":h.kind);
-    const sub=document.createElement("span"); sub.className="cc"; sub.textContent=h.ctx||"";
-    b.append(top,kind,sub);
-    b.addEventListener("click",()=> chooseTripEditHit(i));
-    li.appendChild(b); box.appendChild(li);
-  });
-  const q=$("#tripEditSearch")?.value.trim()||"";
-  $("#tripEditDeep")?.classList.toggle("hidden",q.length<3||!!parsePasted(q));
-}
-function chooseTripEditHit(i){
-  const h=tripEditHits[i]; if(!h||!tripEditDraft) return;
-  tripEditDraft.lat=h.lat; tripEditDraft.lon=h.lon;
-  tripEditDraft.label=[h.name,h.ctx].filter(Boolean).join(", ");
-  tripEditDraft.addr=h.housenumber ? tripEditDraft.label : "";
-  tripEditCurrentText();
-  $("#tripEditSearch").value="";
-  renderTripEditHits([]);
-  flash("new location selected");
-}
+const tripEditSearch = makeSearch({
+  input:$("#tripEditSearch"), list:$("#tripEditResults"), note:$("#tripEditHint"), deep:$("#tripEditDeep"), limit:6,
+  near:()=> tripEditDraft ? { lat:tripEditDraft.lat, lon:tripEditDraft.lon, cc:biasCC, src:"pin" } : biasPoint(),
+  pick(h){
+    if(!tripEditDraft) return;
+    const p = hitToPin(h);
+    tripEditDraft.lat = p.lat; tripEditDraft.lon = p.lon; tripEditDraft.exact = p.exact;
+    tripEditDraft.label = [h.name, h.ctx].filter(Boolean).join(", ");
+    tripEditDraft.addr = p.addr || "";
+    /* name the stop after the place, unless they've written their own note */
+    const note = $("#tripEditNote");
+    if(p.note && (!note.value.trim() || note.value === tripEditDraft.autoNote)){ note.value = p.note; tripEditDraft.autoNote = p.note; }
+    tripEditCurrentText();
+    $("#tripEditSearch").value = "";
+    flash("new location selected");
+  }
+});
 function openTripEditor(i){
   if(blockSharedChange()) return;
   const s=stops[i]; if(!s) return;
+  commitNote();
   tripEditIndex=i;
   tripEditDraft={lat:s.lat,lon:s.lon,addr:s.addr||"",label:s.addr||""};
   $("#tripEditMoon").innerHTML=bigMoonLemon(moonPhase(),116);
   $("#tripEditNote").value=s.note||"";
-  $("#tripEditSearch").value="";
-  renderTripEditHits([]);
+  tripEditSearch.reset();
   tripEditCurrentText();
   $("#tripEditSheet").classList.remove("hidden");
   requestAnimationFrame(()=> $("#tripEditNote")?.focus({preventScroll:true}));
 }
 function closeTripEditor(){
-  clearTimeout(tripEditSearchTimer);
-  if(tripEditSearchAbort){tripEditSearchAbort.abort();tripEditSearchAbort=null;}
+  tripEditSearch.reset();
   $("#tripEditSheet")?.classList.add("hidden");
-  tripEditIndex=-1; tripEditDraft=null; tripEditHits=[];
+  tripEditIndex=-1; tripEditDraft=null;
 }
 function commitTripEditor(){
   if(tripEditIndex<0||!tripEditDraft) return false;
@@ -5849,7 +6404,7 @@ function commitTripEditor(){
   s.note=$("#tripEditNote").value.trim()||null;
   if(moved){
     s.lat=tripEditDraft.lat; s.lon=tripEditDraft.lon; s.acc=0; s.ts=Date.now();
-    s.addr=tripEditDraft.addr || null;
+    s.addr=tripEditDraft.addr || null; s.exact=!!tripEditDraft.exact;
   }
   if(tripEditIndex===active) pin=s;
   refreshPin({recenter:false});
@@ -5857,7 +6412,6 @@ function commitTripEditor(){
   if(moved && !s.addr){
     reverseGeocode(s).then(a=>{
       if(!a)return; s.addr=a;
-      if(tripEditIndex===active) addrText=a;
       if(!$("#tripSheet").classList.contains("hidden")) renderTrip();
       refreshPin({recenter:false}); renderQR();
     }).catch(()=>{});
@@ -5865,54 +6419,6 @@ function commitTripEditor(){
   flash(moved?(s.note?"stop + note updated":"stop moved"):(s.note?"note updated":"note cleared"));
   return true;
 }
-async function runTripEditLiveSearch(q){
-  if(tripEditSearchAbort) tripEditSearchAbort.abort();
-  const ac=new AbortController(); tripEditSearchAbort=ac;
-  const near=tripEditDraft?{lat:tripEditDraft.lat,lon:tripEditDraft.lon,cc:biasCC}:biasPoint();
-  let pool=[]; const live=()=>tripEditSearchAbort===ac&&!ac.signal.aborted;
-  const paint=()=>{if(!live())return;renderTripEditHits(rankHits(dedupe(pool),q,near).slice(0,9));};
-  const add=list=>{if(list?.length){pool=pool.concat(list);paint();}};
-  const jobs=[fromPhoton(q,near,ac.signal,true),fromPhoton(q,near,ac.signal,false)];
-  const num=leadingNumber(q);
-  const enoughAddress=q.replace(/^\s*\d{1,6}\s*/,"").replace(/[^A-Za-z]/g,"").length>=4;
-  if(num&&enoughAddress&&(biasCC==="us"||STATE_TOKEN.test(q)||/\b\d{5}(?:-\d{4})?\b/.test(q))) jobs.push(fromCensus(q));
-  await Promise.allSettled(jobs.map(pr=>pr.then(add)));
-  if(live()) tripEditSearchAbort=null;
-}
-function tripEditorSearchInput(){
-  const q=$("#tripEditSearch").value.trim();
-  clearTimeout(tripEditSearchTimer);
-  if(tripEditSearchAbort){tripEditSearchAbort.abort();tripEditSearchAbort=null;}
-  if(q.length<2){renderTripEditHits([]);return;}
-  const parsed=parsePasted(q);
-  if(parsed){
-    renderTripEditHits([{lat:parsed.lat,lon:parsed.lon,name:`${parsed.lat.toFixed(5)}, ${parsed.lon.toFixed(5)}`,ctx:"use these coordinates",kind:"coordinates"}]);
-    return;
-  }
-  tripEditSearchTimer=setTimeout(()=>runTripEditLiveSearch(q),130);
-}
-async function deepSearchTripEditor(){
-  const q=$("#tripEditSearch")?.value.trim()||""; if(q.length<3)return;
-  const btn=$("#tripEditDeep"); if(btn){btn.disabled=true;btn.textContent="searching OpenStreetMap…";}
-  const near=tripEditDraft?{lat:tripEditDraft.lat,lon:tripEditDraft.lon,cc:biasCC}:biasPoint();
-  try{
-    const ac=new AbortController();
-    const settled=await Promise.allSettled([fromNominatim(q,near,ac.signal,false),fromOverpass(q,near,ac.signal)]);
-    const more=settled.flatMap(r=>r.status==="fulfilled"?(r.value||[]):[]);
-    renderTripEditHits(rankHits(dedupe(tripEditHits.concat(more)),q,near).slice(0,14));
-  }catch{ flash("wider search is busy"); }
-  finally{if(btn){btn.disabled=false;btn.textContent="search more places";}}
-}
-$("#tripEditSearch")?.addEventListener("input",tripEditorSearchInput);
-$("#tripEditSearch")?.addEventListener("keydown",e=>{
-  if(e.key==="Escape"){e.preventDefault();renderTripEditHits([]);}
-  else if(e.key==="Enter"){
-    e.preventDefault();
-    if(tripEditHits.length) chooseTripEditHit(0);
-    else deepSearchTripEditor();
-  }
-});
-$("#tripEditDeep")?.addEventListener("click",deepSearchTripEditor);
 $("#tripEditClose")?.addEventListener("click",closeTripEditor);
 $("#tripEditSheet")?.addEventListener("click",e=>{if(e.target===$("#tripEditSheet"))closeTripEditor();});
 $("#tripEditDone")?.addEventListener("click",()=>{if(commitTripEditor())closeTripEditor();});
@@ -5931,14 +6437,11 @@ $("#tripEditAdjust")?.addEventListener("click",()=>{
    overshoot. Nothing is committed until the spring finishes. */
 const ROW_GAP = 8;
 
-function stopLabel(s){
-  return s.addr || (s.lat.toFixed(5) + ", " + s.lon.toFixed(5));
-}
-
 function renderTrip(){
   const list = $("#tripList");
   const tripLocked = !canChangeTrip();
   list.innerHTML = "";
+  const nameless = [];
   let seq = 0;
   const seqOf = stops.map(s => (!s.off) ? ++seq : null);
   stops.forEach((s, i)=>{
@@ -5968,7 +6471,8 @@ function renderTrip(){
     const where = document.createElement("div");
     where.className = "tripwhere";
     const coordinateText = s.lat.toFixed(5) + ", " + s.lon.toFixed(5);
-    where.textContent = s.note || coordinateText;
+    where.textContent = s.note || s.addr || `Stop ${i + 1}`;
+    if(!s.note && !s.addr) nameless.push([s, where]);
     body.appendChild(where);
     const co = document.createElement("div");
     co.className = "tripcoords";
@@ -6026,6 +6530,9 @@ function renderTrip(){
 
     const del = document.createElement("button");
     del.className = "tripdel";
+    del.type = "button";
+    del.title = "Remove";
+    del.addEventListener("pointerdown", e => e.stopPropagation());
     del.setAttribute("aria-label", "Remove stop");
     del.textContent = "\u00d7";
     del.disabled = tripLocked;
@@ -6034,10 +6541,14 @@ function renderTrip(){
       if(blockSharedChange()) return;
       if(stops.length <= 1){ flash("a trip needs at least one stop"); return; }
       li.classList.add("gone");
-      setTimeout(()=> removeStopAt(i, true), 190);
+      setTimeout(()=> removeStopAt(stops.indexOf(s), true), 190);
     });
 
-    li.append(num, body, edit, skip, handle, del);
+    const acts = document.createElement("div");
+    acts.className = "tripacts";
+    /* "off the route" only means something when there's a route */
+    acts.append(edit, ...(ordered && stops.length > 1 || s.off ? [skip] : []), del, ...(stops.length > 1 ? [handle] : []));
+    li.append(num, body, acts);
     if(tripLocked) startPlayDragOn(li, body);
     else startDragOn(li, handle, body);
     list.appendChild(li);
@@ -6064,6 +6575,8 @@ function renderTrip(){
   $("#modeList").disabled = tripLocked;
   $("#tripSize").textContent = `whole trip = ${pinUrl().length} characters of link`;
 
+  fillNames(nameless);
+
   /* Planner order is authoritative. Reconcile the live map every time the
      planner renders so pin numbers update immediately after a drag, skip, edit,
      import, or any other operation that changes route order/state. */
@@ -6078,12 +6591,17 @@ function setMode(isOrdered){
   renderTrip();
 }
 
-/* look up an address once, then remember it on the stop */
-function fillAddr(s, el){
-  reverseGeocode(s).then(a =>{
-    s.addr = a || "";
-    if(el?.isConnected && a) el.textContent = a;
-  }).catch(()=>{});
+/* Give unnamed stops their street address, one at a time and only while the list
+   is open, so a long trip never floods the lookup service. */
+let nameRun = 0;
+async function fillNames(list){
+  const run = ++nameRun;
+  for(const [s, el] of list.slice(0, 12)){
+    if(run !== nameRun || $("#tripSheet").classList.contains("hidden")) return;
+    try{ s.addr = await reverseGeocode(s) || ""; }catch{ return; }
+    if(el.isConnected && s.addr) el.textContent = s.addr;
+    await sleep(350);
+  }
 }
 
 let justDragged = false;
@@ -6449,14 +6967,21 @@ $("#modeRoute").addEventListener("click", ()=> setMode(true));
 $("#modeList").addEventListener("click", ()=> setMode(false));
 
 function openTripSheet(){
+  commitNote();
   $("#tripMoon").innerHTML = bigMoonLemon(moonPhase(), 150);
-  renderTrip();
   $("#tripSheet").classList.remove("hidden");
+  renderTrip();
 }
 function closeTripSheet(){ closeIconPicker(); $("#tripSheet").classList.add("hidden"); }
 
 $("#tripBtn").addEventListener("click", ()=>{
   if(!pin){ flash("drop a pin first"); return; }
+  /* from the front page, go back to the trip itself, not just its list */
+  if(!pickMode && $("#pinPage").classList.contains("hidden")){
+    showPinPage();
+    setUrl(tripUrl(), true);
+    if(map){ setTiles(true); refreshPin(); setTimeout(()=> map.invalidateSize(), 60); } else openPin(stops, { push:false, idx:active, defaultBaseMap:tripDefaultBaseMap });
+  }
   openTripSheet();
 });
 $("#tripClose").addEventListener("click", closeTripSheet);
@@ -6465,6 +6990,7 @@ $("#tripClose").addEventListener("click", closeTripSheet);
    Reuses the whole front page rather than building a second search. */
 function enterPickMode(){
   if(blockSharedChange()) return;
+  commitNote();
   pickMode = true;
   closeTripSheet();
   $("#front").classList.remove("hidden");
@@ -6472,9 +6998,9 @@ function enterPickMode(){
   $("#front").classList.add("picking");
   $("#frontTitle").textContent = "Add a stop";
   $("#frontLede").textContent = "Drop one where you are, or search for it.";
+  window.scrollTo(0, 0);
   $("#pickCancel").classList.remove("hidden");
   clearResults();
-  $("#searchBox").value = "";
 }
 function exitPickMode(){
   pickMode = false;
@@ -6482,8 +7008,8 @@ function exitPickMode(){
   $("#frontTitle").textContent = "Where are you, Lemons?";
   $("#frontLede").textContent = "Drop a pin, send one link. Coordinates, address, and a route for whatever maps app they've got.";
   $("#pickCancel").classList.add("hidden");
+  leaveSearchMode();
   clearResults();
-  $("#searchBox").value = "";
 }
 function addStop(p){
   if(stops.length >= 32){ flash("32 stops is the limit"); return; }
@@ -6639,7 +7165,7 @@ let allowUnsavedLeave = false;
 let pendingUnsavedLeave = null;
 
 function hasUnpublishedSharedChanges(){
-  if(!sharedTrip?.unlocked) return false;
+  if(!sharedTrip || sharedTrip.loading) return false;
   syncSharedDirty();
   return !!sharedTrip.dirty;
 }
@@ -6810,7 +7336,9 @@ function setSharedControlState(){
     $("#sharedStatus").textContent = "This trip is password-protected. Unlock it to change the plan for everyone using this link.";
   }else{
     $("#sharedTitle").textContent = sharedTrip.slug;
-    $("#sharedStatus").textContent = "This trip is permanently locked. It can be viewed and shared, but never replaced.";
+    $("#sharedStatus").textContent = sharedTrip.gone
+      ? "This short link expired and was deleted. The trip still opens from this page."
+      : "This trip is permanently locked. It can be viewed and shared, but never replaced.";
   }
 
   renderFullscreenRoute();
@@ -6829,6 +7357,77 @@ function syncSharedDirty(){
       ? "You have changes that only become public after you update the shared trip."
       : "Editing is unlocked for 24 minutes. The address and expiry still cannot change.";
   }
+  paintStale();
+}
+
+/* ---------- when the short link falls behind ----------
+   Making a link and then changing the trip used to leave the link quietly wrong.
+   Now the page says so, right where they're editing, until it's fixed. */
+let lastShort = null;          /* a finished, non-editable link made for this trip */
+let staleHidden = "";
+function staleState(){
+  if(!stops.length || $("#pinPage").classList.contains("hidden")) return null;
+  if(sharedTrip){
+    if(!sharedTrip.dirty || sharedTrip.loading) return null;
+    return sharedTrip.unlocked
+      ? { title:"Your short link is behind", text:"Everyone else still sees the old version.", go:"Update it", act:publishFromBar }
+      : { title:"Your edit session ended", text:"Unlock again to publish these changes.", go:"Unlock", act:()=> openSharedSheet(true) };
+  }
+  if(lastShort && lastShort.trip === stops && lastShort.hash !== tripHash())
+    return { title:"Your short link has the old version", text:"That one can't be changed, so make a fresh one.", go:"New link",
+      act(){ openSheet("pin"); if(!$("#squeezeOpen").classList.contains("hidden")) $("#squeezeOpen").click(); } };
+  return null;
+}
+function paintStale(){
+  const now = staleState(), show = !!now && staleHidden !== tripHash();
+  $("#staleBar").classList.toggle("hidden", !show);
+  document.body.classList.toggle("hasstale", show);
+  if(!show) return;
+  $("#staleTitle").textContent = now.title;
+  $("#staleText").textContent = now.text;
+  $("#staleGo").textContent = now.go;
+}
+async function publishFromBar(){
+  const btn = $("#staleGo");
+  btn.disabled = true; btn.textContent = "updating…";
+  try{ await saveSharedTrip(); }finally{ btn.disabled = false; }
+  paintStale();
+  if(sharedTrip?.dirty) openSharedSheet(!sharedTrip.unlocked);   /* it didn't take: show why */
+}
+$("#staleGo").addEventListener("click", ()=> staleState()?.act());
+$("#staleNo").addEventListener("click", ()=>{ staleHidden = tripHash(); paintStale(); });
+
+/* Whoever makes an editable link stays connected to it, already unlocked, so
+   their next change can be published with one tap. */
+function adoptShared(j, payload, isPrivate, viewPassword){
+  if($("#pinPage").classList.contains("hidden")) openPin(stops, { idx:active, defaultBaseMap:tripDefaultBaseMap });
+  sharedTrip = {
+    slug:j.slug, revision:Number(j.revision || 1), editable:true, isPrivate,
+    encryptedPayload:isPrivate ? payload : "", unlocked:true, token:j.editToken,
+    sessionExpiresAt:0, unlockTimer:null, loading:false, baseline:tripHash(), dirty:false,
+    updatedAt:Math.floor(Date.now() / 1000), offline:false, guardUrl:""
+  };
+  if(isPrivate){ privateHash = payload; privateViewPassword = viewPassword; }
+  scheduleSharedRelock(j.expiresIn);
+  putSharedRevisionInUrl(payload);
+  sharedTrip.guardUrl = location.href;
+  cacheSharedMeta();
+  startSharedUpdatedClock();
+  setSharedControlState();
+}
+
+/* The short link was deleted (it expired). They still have the whole trip, so
+   let go of the link and carry on with an ordinary full one. */
+function sharedLinkGone(){
+  if(sharedTrip.isPrivate){
+    Object.assign(sharedTrip, { gone:true, editable:false, unlocked:false, token:null, loading:false });
+    setSharedControlState();
+    return;
+  }
+  clearSharedTripContext();
+  setUrl(tripUrl());
+  refreshPin({ recenter:false });
+  flash("that short link is gone, but you still have the trip", { ms:4600 });
 }
 
 function putSharedRevisionInUrl(payloadOverride = ""){
@@ -6839,7 +7438,7 @@ function putSharedRevisionInUrl(payloadOverride = ""){
   const hash = sharedTrip.isPrivate
     ? (payloadOverride || sharedTrip.encryptedPayload || privateHash || location.hash.slice(1))
     : tripHash();
-  history.replaceState({ view:"pin" }, "", `${location.pathname}?${q.toString()}#${hash}`);
+  setUrl(`${location.pathname}?${q.toString()}#${hash}`);
 }
 
 async function initSharedTrip(){
@@ -6852,6 +7451,7 @@ async function initSharedTrip(){
 
   try{
     const r = await fetch(`${SHORTENER}/api/links/${encodeURIComponent(sharedTrip.slug)}/meta`);
+    if(r.status === 404 || r.status === 410){ sharedLinkGone(); return; }
     const j = await r.json();
     if(!r.ok) throw new Error(j.error || "meta_failed");
     sharedTrip.editable = !!j.editable;
@@ -6901,6 +7501,7 @@ function scheduleSharedRelock(expiresIn){
     sharedTrip.sessionExpiresAt = 0;
     sharedMessage("The 24-minute edit session ended. Unlock again to publish more changes.", "bad");
     setSharedControlState();
+    paintStale();
   }, seconds * 1000);
 }
 
@@ -6965,13 +7566,14 @@ async function unlockSharedTrip(){
     sharedTrip.unlocked = true;
     sharedTrip.token = j.editToken;
     scheduleSharedRelock(j.expiresIn);
-    sharedTrip.revision = Number(j.revision || sharedTrip.revision);
-    sharedTrip.baseline = tripHash();
-    sharedTrip.dirty = false;
+    /* keep the baseline: edits made before a session timed out are still unpublished */
+    if(Number(j.revision) > sharedTrip.revision && tripHash() !== sharedTrip.baseline) $("#sharedReload").classList.remove("hidden");
+    else sharedTrip.revision = Number(j.revision || sharedTrip.revision);
     $("#sharedPassword").value = "";
     $("#sharedAuth").classList.add("hidden");
     sharedMessage("Kobe! Editing is unlocked for 24 minutes. Make your changes, then press Update shared trip.", "good");
     setSharedControlState();
+    syncSharedDirty();
     closeSharedSheet();
     showUnlockCelebration();
     flash("Kobe! editing unlocked");
@@ -6985,6 +7587,7 @@ async function unlockSharedTrip(){
 
 async function saveSharedTrip(){
   if(!sharedTrip?.unlocked || !sharedTrip.token) return;
+  commitNote();
   syncSharedDirty();
   if(!sharedTrip.dirty){ flash("no changes to update"); return; }
 
@@ -7027,9 +7630,10 @@ async function saveSharedTrip(){
         return;
       }
       sharedMessage({
-        expired: "This short link expired and can no longer be updated.",
+        expired: "This short link expired and was deleted. Your trip is still on this screen, so you can make a new one.",
+        not_found: "This short link expired and was deleted. Your trip is still on this screen, so you can make a new one.",
         permanently_locked: "This trip is permanently read-only.",
-        payload_too_large: "This trip is too large to save as a short link.",
+        payload_too_large: "This trip is too large to save. Trim a few notes and try again.",
         privacy_mode_locked: "This link's private/public setting is permanently locked. Reload the original link and try again."
       }[j.error] || "Couldn't update the shared trip.", "bad");
       return;
@@ -7050,6 +7654,7 @@ async function saveSharedTrip(){
     sharedMessage("Updated. Everyone opening the same short link will now get this version.", "good");
     setSharedControlState();
     renderQR();
+    if(originalSharedUrl()) new Image().src = `${originalSharedUrl()}/card.png?v=${sharedTrip.revision}.${shortQrFingerprint(plainPayload)}`;
     flash("shared trip updated");
   }catch{
     sharedMessage("Couldn't reach the shortener. Your changes are still on this screen.", "bad");
@@ -7147,6 +7752,19 @@ function shortReset(){
   slugSays("leave it blank and we'll make one up");
 }
 
+function shortSummary({ expiresAt, isPrivate, editable }){
+  const ends = expiresAt
+    ? `Deletes itself ${new Date(expiresAt * 1000).toLocaleDateString([], {month:"long", day:"numeric"})}.`
+    : "It never expires.";
+  return isPrivate && editable
+    ? `Private and editable. ${ends} The lemon password opens it. The edit password publishes changes to this same link.`
+    : isPrivate
+      ? `Locked with your lemon password. ${ends} Whoever opens it has to know the password.`
+      : editable
+        ? `${ends} The trip can be updated with its edit password. The name and expiry can't change.`
+        : `${ends} The name, expiry and trip can't change.`;
+}
+
 async function makeShortLink(){
   const btn = $("#shortGo");
   const isPrivate = $("#privateToggle").checked;
@@ -7198,20 +7816,17 @@ async function makeShortLink(){
     }
     $("#shortUrl").textContent = j.shortUrl.replace(/^https?:\/\//, "");
     $("#shortUrl").dataset.url = j.shortUrl;
-    rememberShortForQr(j.shortUrl);
+    window.__lcUsed?.();
+    rememberShortForQr(j.shortUrl, { expiresAt:j.expiresAt, isPrivate, editable:j.editable });
     renderQR();
-    const expiryText = j.expiresAt
-      ? `Gone ${new Date(j.expiresAt * 1000).toLocaleDateString([], {month:"long", day:"numeric"})}.`
-      : "It never expires.";
-    $("#shortMeta").textContent = isPrivate && j.editable
-      ? `Private and editable. ${expiryText} The lemon password opens it; the edit password publishes encrypted updates to this same link.`
-      : isPrivate
-        ? `Locked with your lemon password. ${expiryText} Whoever opens it has to know the password.`
-        : j.editable
-          ? `Name and expiry are set in stone. ${expiryText} The trip can be updated with its edit password.`
-          : `Name, expiry, and trip are permanently set in stone. ${expiryText}`;
+    $("#shortMeta").textContent = shortSummary({ expiresAt:j.expiresAt, isPrivate, editable:j.editable });
+    if(isPrivate){ store.del(LAST_KEY); keptOff = stops; }   /* a private trip shouldn't sit around unlocked */
+    if(j.editable && j.editToken) adoptShared(j, payload, isPrivate, viewPassword);
+    else{ lastShort = { url:j.shortUrl, hash:tripHash(), trip:stops }; rememberLast(); }
+    paintStale();
     $("#shortForm").classList.add("hidden");
     $("#shortDone").classList.remove("hidden");
+    peekCard("#shortCard", j.shortUrl);
     flash("short link made");
   }catch{
     slugSays("couldn't reach the shortener \u2014 the long link still works", "bad");
@@ -7277,6 +7892,18 @@ $("#stepNext").addEventListener("click", ()=> setActive((active + 1) % stops.len
 
   let deferred = null;
   let shown = false;
+  let used = false;
+
+  /* wait until they've sent or copied a pin of their own, then until the sheet is out of the way */
+  window.__lcUsed = ()=>{
+    if(isRecipient || used) return;
+    used = true;
+    const wait = setInterval(()=>{
+      if(document.querySelector(".sheet:not(.hidden)") || mapFullscreen) return;
+      clearInterval(wait);
+      if(deferred || (isIOS && isSafari)) show();
+    }, 900);
+  };
 
   function show(){
     if(shown || bar.classList.contains("hidden") === false) return;
@@ -7291,11 +7918,7 @@ $("#stepNext").addEventListener("click", ()=> setActive((active + 1) % stops.len
   window.addEventListener("beforeinstallprompt", e =>{
     e.preventDefault();
     deferred = e;
-    setTimeout(show, 2600);
   });
-
-  /* iOS never fires that event — offer the manual route once they've landed */
-  if(isIOS && isSafari) setTimeout(show, 4500);
 
   $("#installGo").addEventListener("click", async ()=>{
     if(deferred){
@@ -7322,26 +7945,20 @@ $("#stepNext").addEventListener("click", ()=> setActive((active + 1) % stops.len
   });
 })();
 
-/* ---------- fast-map service worker ---------- */
-/*
-   v15.26 intentionally does not cache map imagery, vector tiles, parcel tiles,
-   trail tiles, trip snapshots, or export-map tiles. The .lemon/KML/GPX/PDF
-   exports are the durable offline path; the live map always talks directly to
-   its current providers. The tiny service worker exists only so installed/PWA
-   behavior stays intact and so it can purge the old aggressive caches.
-*/
+/* ---------- service worker ----------
+   Saves the app itself (page, fonts, libraries) so it opens with no signal and
+   still shows coordinates, notes and directions. Map tiles, search and short
+   links are never touched: they always go straight to the network. */
 if("serviceWorker" in navigator &&
    (location.protocol === "https:" || location.hostname === "localhost")){
   window.addEventListener("load", ()=>{
-    navigator.serviceWorker.register("./service-worker.js?v=15.26.1", { updateViaCache:"none" })
+    navigator.serviceWorker.register("./service-worker.js?v=15.27.0", { updateViaCache:"none" })
       .then(reg=> reg.update().catch(()=>{}))
       .catch(()=>{});
   });
 }
 
-/* Clean the old v15.19+ map/runtime caches immediately on capable browsers.
-   The new service worker repeats this during activation so existing installs
-   are cleaned even if this page was previously controlled by the old worker. */
+/* Clear the big map caches older builds left behind. */
 if("caches" in window){
   caches.keys().then(keys=> Promise.all(keys
     .filter(k=> k.startsWith("lemoncoords-map-") ||
@@ -7362,6 +7979,9 @@ function readHash(){
 }
 (function boot(){
   const rawHash = location.hash.slice(1);
+  /* stamp the entry, so Back can be told apart from a freshly pasted link */
+  pageState = history.state?.view ? history.state : { view:rawHash ? "pin" : "front", mine:false };
+  try{ history.replaceState(pageState, "", location.href); }catch{}
   /* a private trip: stops are encrypted, so ask for the lemon password before
      anything else. Nothing about the trip is readable until it decrypts. */
   if(rawHash[0] === "P"){
@@ -7372,17 +7992,22 @@ function readHash(){
   }
   const got = readHash();
   if(got){
-    /* the link was already in the URL — this is someone we sent it to */
-    isRecipient = true;
+    /* already in the URL: either a link someone sent, or their own pin after a refresh */
+    isRecipient = !history.state?.mine;
     sharedTrip = sharedStateFromLocation();
     ordered = got.ordered;
+    const last = readLast();
     openPin(got.stops, { push:false, defaultBaseMap:got.defaultBaseMap });
     if(sharedTrip) initSharedTrip();
+    else if(!isRecipient) restoreShort(last);
   } else {
-    /* No hidden trip restore. Durable backups now live in explicit exports. */
-    history.replaceState(null, "", location.pathname);
     showFront();
+    if(rawHash.length > 1) frontError(BROKEN_LINK);
+    else if(location.search) setUrl(location.pathname);
   }
+  /* have the drawn map ready before it's asked for, once everything else is done */
+  if(!navigator.connection?.saveData)
+    window.addEventListener("load", ()=> setTimeout(()=> loadMaplibre().catch(()=>{}), 1500), { once:true });
 })();
 </script>
 </body>
