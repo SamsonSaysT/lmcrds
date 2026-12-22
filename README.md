@@ -83,21 +83,6 @@ Every link works at full length. If you want a nice one, squeeze it: pick a name
 - **Change it later.** Add an edit password and update the stops without sending a new link.
 - **Lock it.** Add a lemon password and the stops are encrypted in your browser before they go anywhere. There is no reset. Lose the password, lose the trip. The link's name still shows in the preview, so maybe don't call it `surprise-party-for-karen`.
 
-## How a whole trip fits in a link
-
-This is three stops up north, with names, icons and coordinates. All of it:
-
-> `https://lemoncoords.com/#TguCjHwcSUi7CrLcG_ui9BPsWy1ivbZcqI_wyBUkmQP0hUFQjCQwZ_EVOFA_DMJNCHfxTUCUhQPwhQQyA7AE`
-
-109 characters. [Go ahead, open it.](https://lemoncoords.com/#TguCjHwcSUi7CrLcG_ui9BPsWy1ivbZcqI_wyBUkmQP0hUFQjCQwZ_EVOFA_DMJNCHfxTUCUhQPwhQQyA7AE)
-
-The trip is packed down to raw bits and written into the link itself:
-
-- The first stop gets full coordinates. Each one after it only stores how far it moved, so nearby stops cost almost nothing.
-- Letters are squeezed to 6 bits instead of 8.
-- One timestamp covers the whole trip.
-
-Everything after the `#` stays in the browser. It never gets sent to the server, so a full-length link has no copy sitting in a database. Short links do have to be stored, because that's what a short link is.
 
 ## Small print worth reading
 
