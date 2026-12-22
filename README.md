@@ -51,7 +51,7 @@ Nobody has to install anything or sign up, including you.
 <table>
   <tr><td><b>Finds the place</b></td><td>Addresses, businesses, trailheads, or just "coffee near me". Closest good match first.</td></tr>
   <tr><td><b>Reads anything you paste</b></td><td>Decimal coordinates, degrees and minutes, Plus Codes, Google and Apple Maps links.</td></tr>
-  <tr><td><b>Opens anywhere</b></td><td>Google Maps, Apple Maps, Waze, Gaia GPS.</td></tr>
+  <tr><td><b>Opens anywhere</b></td><td>Google Maps, Apple Maps, Waze, Gaia GPS, and onX (Hunt, Offroad, Backcountry).</td></tr>
   <tr><td><b>Shows the good maps</b></td><td>Satellite, a clean drawn map, roads and trails, land ownership.</td></tr>
   <tr><td><b>Leaves when you do</b></td><td>Export to GPX, KML, PDF, image, text, CSV, GeoJSON, or a <code>.lemon</code> file you can load back in.</td></tr>
   <tr><td><b>Goes on your home screen</b></td><td>Add it like an app. A link you open with no signal still has the stops, notes and coordinates.</td></tr>

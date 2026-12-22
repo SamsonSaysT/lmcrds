@@ -96,6 +96,7 @@ header.site{padding:22px 0 10px;border-bottom:1px solid var(--ink)}
 .wordmark{font-family:var(--display);font-weight:640;font-size:1.3rem;letter-spacing:.01em}
 .wordmark .dot{color:var(--rind)}
 .headctl{display:flex;align-items:center;gap:10px}
+@media (max-width:340px){ .headtop{gap:8px} .brand{gap:7px} .wordmark{font-size:1.12rem} .headctl{gap:8px} }
 .themebtn{
   width:33px;height:33px;border-radius:50%;border:1px solid var(--ink);
   display:grid;place-items:center;padding:0;transition:transform .15s cubic-bezier(.16,1,.3,1);
@@ -725,6 +726,9 @@ body.mapfullscreen{overflow:hidden;overscroll-behavior:none}
 }
 .minibtn:hover{transform:translateY(-1px)}
 .minibtn.ghost{background:transparent;color:var(--ink)}
+.approw.onx{gap:8px}
+.approw.onx .minibtn{width:auto;padding:8px 14px}
+@media (max-width:360px){ .approw.onx{gap:6px} .approw.onx .minibtn{padding:8px 9px} }
 .minibtn.ghost:hover{background:var(--flesh)}
 
 /* how far */
@@ -1739,6 +1743,12 @@ body.hasstale #toast{bottom:calc(100px + env(safe-area-inset-bottom))}
             <span class="an">Gaia GPS</span>
             <a class="minibtn ghost" id="gaView" target="_blank" rel="noopener">View</a>
             <a class="minibtn" id="gaRoute" target="_blank" rel="noopener">Route</a>
+          </div>
+          <div class="approw onx">
+            <span class="an">onX</span>
+            <a class="minibtn ghost" data-onx="hunt" target="_blank" rel="noopener" aria-label="View in onX Hunt">Hunt</a>
+            <a class="minibtn ghost" data-onx="offroad" target="_blank" rel="noopener" aria-label="View in onX Offroad">Offroad</a>
+            <a class="minibtn ghost" data-onx="backcountry" target="_blank" rel="noopener" aria-label="View in onX Backcountry">Backcountry</a>
           </div>
         </div>
         <div class="exportrow">
@@ -4686,6 +4696,13 @@ function refreshPin(opts = {}){
      View drops you on the spot; Route hands the coords to the app to navigate. */
   $("#gaView").href  = `https://www.gaiagps.com/map/?lat=${pin.lat.toFixed(6)}&lon=${pin.lon.toFixed(6)}&zoom=15`;
   $("#gaRoute").href = `gaiagps://map?lat=${pin.lat.toFixed(6)}&lng=${pin.lon.toFixed(6)}&z=15`;
+  /* onX: every app is separate and only answers its own links, and a web page
+     can't tell which one is installed, so each gets a button. The phone apps
+     claim /<app>/map/query/. Without the app it's their web map, which asks
+     for a login. There's no link that starts navigation. */
+  document.querySelectorAll("[data-onx]").forEach(a=>{
+    a.href = `https://webmap.onxmaps.com/${a.dataset.onx}/map/query/${ll},15/overview`;
+  });
 
   const target = pin;
   addrText = target.addr || "";
@@ -7952,7 +7969,7 @@ $("#stepNext").addEventListener("click", ()=> setActive((active + 1) % stops.len
 if("serviceWorker" in navigator &&
    (location.protocol === "https:" || location.hostname === "localhost")){
   window.addEventListener("load", ()=>{
-    navigator.serviceWorker.register("./service-worker.js?v=15.27.0", { updateViaCache:"none" })
+    navigator.serviceWorker.register("./service-worker.js?v=15.27.1", { updateViaCache:"none" })
       .then(reg=> reg.update().catch(()=>{}))
       .catch(()=>{});
   });
