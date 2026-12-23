@@ -18,7 +18,6 @@
 
 **[Try it](https://lemoncoords.com)** &nbsp;·&nbsp;
 **[What it does](#what-it-does)** &nbsp;·&nbsp;
-**[How it fits in a link](#how-a-whole-trip-fits-in-a-link)** &nbsp;·&nbsp;
 **[Run it](#run-it-yourself)** &nbsp;·&nbsp;
 **[FAQ](#faq)**
 
@@ -71,10 +70,10 @@ Nobody has to install anything or sign up, including you.
 
 ## Links people actually tap
 
-Every link works at full length. If you want a nice one, squeeze it: pick a name and it becomes `go.lemoncoords.com/up-north-weekend`. The preview in your group chat is drawn for that trip, with its name and the real shape of the route.
+Every link works at full length. If you want a nice one, squeeze it: pick a name and it becomes `go.lemoncoords.com/crater-lake-loop`. The preview in your group chat is drawn for that trip, with its name and the real shape of the route.
 
 <div align="center">
-  <img src="readme/link-previews.png" alt="Two link previews: Up North Weekend with three pins, and Dads 60th with a padlock" width="92%">
+  <img src="readme/link-previews.png" alt="Two link previews: Crater Lake Loop with three pins, and Dads 60th with a padlock" width="92%">
 </div>
 
 <br>
@@ -82,7 +81,6 @@ Every link works at full length. If you want a nice one, squeeze it: pick a name
 - **Set how long it lasts.** A day, a week, a month, or forever. When time's up the link and its trip are deleted and the name goes back in the bowl.
 - **Change it later.** Add an edit password and update the stops without sending a new link.
 - **Lock it.** Add a lemon password and the stops are encrypted in your browser before they go anywhere. There is no reset. Lose the password, lose the trip. The link's name still shows in the preview, so maybe don't call it `surprise-party-for-karen`.
-
 
 ## Small print worth reading
 
