@@ -70,10 +70,10 @@ Nobody has to install anything or sign up, including you.
 
 ## Links people actually tap
 
-Every link works at full length. If you want a nice one, squeeze it: pick a name and it becomes `go.lemoncoords.com/crater-lake-loop`. The preview in your group chat is drawn for that trip, with its name and the real shape of the route.
+Every link works at full length. If you want a nice one, squeeze it: pick a name and it becomes `go.lemoncoords.com/fishtown-weekend`. The preview in your group chat is drawn for that trip, with its name and the real shape of the route.
 
 <div align="center">
-  <img src="readme/link-previews.png" alt="Two link previews: Crater Lake Loop with three pins, and Dads 60th with a padlock" width="92%">
+  <img src="readme/link-previews.png" alt="Two link previews: Fishtown Weekend with three pins, and Dads 60th with a padlock" width="92%">
 </div>
 
 <br>
