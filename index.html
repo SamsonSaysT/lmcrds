@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>LEMONCOORDS.</title>
+<!-- v15.28: the lemon is on the front page, same as LEMONSWEATHER. "roseville mi" finds the town, not the middle school -->
 <!-- v15.27: new search, trips survive a refresh, notes are always plain text, app opens without signal -->
 <meta name="description" content="Drop a pin. Send it. Every way to find you, in one link.">
 <meta property="og:title" content="LEMONCOORDS.">
@@ -159,7 +160,14 @@ footer.site{border-top:1px solid var(--ink);padding:20px 0 44px;color:var(--mute
 #toast button:hover{text-decoration:underline;text-underline-offset:3px}
 
 /* ---------- front / locscreen ---------- */
-.locscreen{padding:56px 0 60px;text-align:center}
+.locscreen{padding:30px 0 60px;text-align:center}
+.locscreen.picking{padding-top:56px}
+/* the lemon, whole. Tap it. The same drawing LEMONSWEATHER opens on. */
+.frontlemon{display:block;width:min(44vw,172px);margin:0 auto 20px;border-radius:50%;-webkit-tap-highlight-color:transparent}
+.frontlemon svg{display:block;width:100%;height:auto;overflow:visible}
+.frontlemon .squish{transform-box:view-box;transform-origin:200px 340px}
+.frontlemon .juice circle{fill:var(--zest);stroke:var(--ink);stroke-width:4.5;opacity:0}
+.locscreen.picking .frontlemon{display:none}
 .locscreen h1{font-family:var(--display);font-weight:640;font-size:clamp(1.8rem,6vw,2.6rem);text-wrap:balance;margin-bottom:8px}
 .locscreen .lede{color:var(--muted);max-width:42ch;margin:0 auto 28px}
 .quickrow{margin-top:14px}
@@ -1506,6 +1514,16 @@ body.hasstale #toast{bottom:calc(100px + env(safe-area-inset-bottom))}
 
     <!-- ---------- FRONT ---------- -->
     <section class="locscreen" id="front">
+      <button class="frontlemon" id="frontLemon" type="button" aria-label="Squeeze the lemon">
+        <svg viewBox="-8 -6 416 356" aria-hidden="true">
+          <g class="squish">
+            <path d="M200 60C280 60 354 110 376 170 390 178 398 192 398 200s-8 22-22 30C354 290 280 340 200 340S46 290 24 230C10 222 2 208 2 200s8-22 22-30C46 110 120 60 200 60Z" fill="var(--zest)" stroke="var(--ink)" stroke-width="8" stroke-linejoin="round"/>
+            <path d="M68 172C89 138 120 116 157 106" fill="none" stroke="#FFFDF4" stroke-width="13" stroke-linecap="round"/>
+            <g transform="translate(160 60) rotate(-42)"><path d="M0 0Q26-27 80 0 26 27 0 0Z" fill="var(--leaf)" stroke="var(--ink)" stroke-width="7" stroke-linejoin="round"/></g>
+          </g>
+          <g class="juice" transform="translate(200 105)"><circle r="10"/><circle r="10"/><circle r="10"/><circle r="10"/><circle r="10"/></g>
+        </svg>
+      </button>
       <h1 id="frontTitle">Where are you, Lemons?</h1>
       <p class="lede" id="frontLede">Drop a pin, send one link. Coordinates, address, and a route for whatever maps app they've got.</p>
 
@@ -5437,19 +5455,31 @@ function hitWords(h){
 }
 const PLACE_PULL = { city:22, town:17, state:18, country:18, county:8, village:11, suburb:8, neighbourhood:4, hamlet:5, island:10 };
 
+/* "roseville mi": the state on the end says where, not what. Words that only
+   repeat the hit's own state, ZIP or country come off the end before the name
+   is judged. */
+function nameOnly(typed, h){
+  const region = new Set(plainWords([h.state, ABBR[h.state], h.postcode, h.country, h.cc === "us" ? "usa us" : ""].filter(Boolean).join(" ")));
+  const out = typed.slice();
+  while(out.length > 1 && region.has(out[out.length - 1])) out.pop();
+  return out;
+}
+
 /* Lower is better. A wrong name costs far more than a long drive. */
 function scoreHit(h, q, near){
   if(h.nearby){ h.fit = 1; h.strong = false; h.score = -60 + Math.log10(1 + haversine(near, h) / 1000) * 12; return h; }
-  const typed = queryWords(q), name = plainWords(h.name);
-  const all = coverage(typed, hitWords(h)), inName = coverage(typed, name);
+  const typed = queryWords(q), name = plainWords(h.name), core = nameOnly(typed, h);
+  const all = coverage(typed, hitWords(h));
+  const inName = Math.max(coverage(typed, name), core.length < typed.length ? coverage(core, name) : 0);
   h.fit = all;
   let s = (1 - all) * 95 + (1 - inName) * 20;
-  const flat = name.join(" "), want = typed.join(" ");
-  const exact = flat === want || (flat.split(" ").filter(w => !FILLER.has(w)).join(" ") === want);
+  const flat = name.join(" "), bare = flat.split(" ").filter(w => !FILLER.has(w)).join(" ");
+  const want = typed.join(" "), wantCore = core.join(" ");
+  const exact = flat === want || bare === want || flat === wantCore || bare === wantCore;
   /* two places with the same name: only distance matters */
   s += Math.min(h.rank || 0, 12) * (exact && near && !near.rough && !PLACE_PULL[h.kind] ? .05 : .9);
   if(exact) s -= 14;
-  else if(flat.startsWith(want)) s -= 6;
+  else if(flat.startsWith(want) || flat.startsWith(wantCore)) s -= 6;
   /* past a day's drive, far is far: Paris, France shouldn't lose to Paris, Texas */
   if(near) s += Math.log10(1 + Math.min(800, haversine(near, h) / 1000)) * (near.rough ? 3 : 12);
   if(exact && PLACE_PULL[h.kind]) s -= PLACE_PULL[h.kind];
@@ -6342,6 +6372,22 @@ function renderFullscreenRoute(){
   fsSyncAddButton();
 }
 $("#fsAddPoint")?.addEventListener("click", addFullscreenCandidate);
+
+/* ---------- the front-page lemon: tap to squeeze ---------- */
+$("#frontLemon").addEventListener("click", ()=>{
+  const el = $("#frontLemon"), body = el.querySelector(".squish");
+  if(!body.animate || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+  body.animate([{ transform:"none" }, { transform:"scale(1.1,.84)", offset:.22 }, { transform:"scale(.95,1.07)", offset:.5 },
+    { transform:"scale(1.02,.98)", offset:.76 }, { transform:"none" }], { duration:520, easing:"ease-out" });
+  const spray = [[-152,-167], [-81,-229], [10,-248], [95,-219], [167,-152]];
+  el.querySelectorAll(".juice circle").forEach((c, i) =>{
+    const [x, y] = spray[i];
+    c.animate([{ transform:"translate(0,0) scale(.4)", opacity:1 },
+      { transform:`translate(${x * .75}px,${y * .8}px) scale(1)`, opacity:1, offset:.45, easing:"ease-in" },
+      { transform:`translate(${x * 1.15}px,${y * .2}px) scale(.7)`, opacity:0 }],
+      { duration:620 + i % 2 * 90, easing:"cubic-bezier(.2,.7,.4,1)" });
+  });
+});
 
 /* ---------- intro: the lemon opens ---------- */
 (function intro(){
@@ -7969,7 +8015,7 @@ $("#stepNext").addEventListener("click", ()=> setActive((active + 1) % stops.len
 if("serviceWorker" in navigator &&
    (location.protocol === "https:" || location.hostname === "localhost")){
   window.addEventListener("load", ()=>{
-    navigator.serviceWorker.register("./service-worker.js?v=15.27.1", { updateViaCache:"none" })
+    navigator.serviceWorker.register("./service-worker.js?v=15.28.0", { updateViaCache:"none" })
       .then(reg=> reg.update().catch(()=>{}))
       .catch(()=>{});
   });

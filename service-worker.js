@@ -1,9 +1,9 @@
-/* LemonCoords v15.27.1
+/* LemonCoords v15.28.0
    Saves the app itself so it opens with no signal. That's all it saves: map
    tiles, imagery, trails, parcels, search and short links always go straight to
    the network, so nothing here can make the map slow or stale. */
 
-const SHELL = "lemoncoords-shell-15.27.1";
+const SHELL = "lemoncoords-shell-15.28.0";
 const PAGE = "./";
 const CORE = [
   "./manifest.webmanifest",
